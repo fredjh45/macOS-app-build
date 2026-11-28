@@ -461,10 +461,57 @@ class PostTab(QWidget):
         status_row.addWidget(self.progress_bar)
         layout.addLayout(status_row)
 
+        console_split = QSplitter(Qt.Horizontal)
+
         self.log_console = QTextEdit()
         self.log_console.setReadOnly(True)
         self.log_console.setStyleSheet("background-color: #101116; color: #a9b1d6; font-family: 'Consolas', monospace; font-size: 12px;")
-        layout.addWidget(self.log_console)
+        console_split.addWidget(self.log_console)
+
+        # Right side: Dedicated Published Links Box
+        links_panel = QWidget()
+        links_layout = QVBoxLayout(links_panel)
+        links_layout.setContentsMargins(6, 0, 0, 0)
+        links_layout.setSpacing(4)
+
+        links_header = QHBoxLayout()
+        links_lbl = QLabel("Published Links:")
+        links_lbl.setStyleSheet("color: #9ece6a; font-weight: bold; font-size: 12px;")
+        links_header.addWidget(links_lbl)
+        links_header.addStretch()
+
+        self.copy_links_btn = QPushButton("Copy Links")
+        self.copy_links_btn.setFixedHeight(24)
+        self.copy_links_btn.setStyleSheet(
+            "QPushButton { background-color: #9ece6a; color: #15161e; font-weight: bold; font-size: 11px; padding: 2px 10px; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #b9f27c; }"
+        )
+        self.copy_links_btn.clicked.connect(self._copy_published_links)
+        links_header.addWidget(self.copy_links_btn)
+
+        clear_links_btn = QPushButton("Clear")
+        clear_links_btn.setFixedHeight(24)
+        clear_links_btn.setStyleSheet(
+            "QPushButton { background-color: #414868; color: #c0caf5; font-weight: bold; font-size: 11px; padding: 2px 10px; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #f7768e; color: #15161e; }"
+        )
+        clear_links_btn.clicked.connect(self._clear_published_links)
+        links_header.addWidget(clear_links_btn)
+
+        links_layout.addLayout(links_header)
+
+        self.published_links_box = QPlainTextEdit()
+        self.published_links_box.setReadOnly(True)
+        self.published_links_box.setPlaceholderText("Published live URLs will appear here line by line...")
+        self.published_links_box.setStyleSheet(
+            "background-color: #101116; color: #9ece6a; font-family: 'Consolas', monospace; font-size: 12px;"
+        )
+        links_layout.addWidget(self.published_links_box)
+
+        console_split.addWidget(links_panel)
+        console_split.setStretchFactor(0, 3)
+        console_split.setStretchFactor(1, 2)
+        layout.addWidget(console_split)
 
         # Bottom row below Log Console (right side corner checkbox)
         console_bottom_row = QHBoxLayout()
@@ -488,6 +535,17 @@ class PostTab(QWidget):
 
     def _clear_log(self):
         self.log_console.clear()
+
+    def _clear_published_links(self):
+        self.published_links_box.clear()
+
+    def _copy_published_links(self):
+        text = self.published_links_box.toPlainText().strip()
+        if text:
+            QApplication.clipboard().setText(text)
+            self.copy_links_btn.setText("Copied!")
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(1500, lambda: self.copy_links_btn.setText("Copy Links"))
 
     def _open_urls_folder(self):
         urls_dir = os.path.join(BASE_DIR, "urls")
@@ -606,6 +664,11 @@ class PostTab(QWidget):
 
     def _on_url_published(self, keyword: str, url: str):
         self.log(f"[PUBLISHED] {keyword} -> {url}")
+        clean_url = (url or "").strip()
+        if clean_url:
+            self.published_links_box.appendPlainText(clean_url)
+            sb = self.published_links_box.verticalScrollBar()
+            sb.setValue(sb.maximum())
 
     def _on_finished(self, success: bool, message: str):
         self.start_task_btn.setEnabled(True)
