@@ -1204,18 +1204,18 @@ class GoogleSitesAutomator:
             self._prepare_canvas_for_new_section()
 
             # 2. Ensure Insert tab is active and sidebar is at top
-            insert_tab = self.page.locator("button[role='tab']:has-text('Insert'), [role='tab']:has-text('Insert')").first
-            if insert_tab.count() > 0 and insert_tab.is_visible():
+            insert_tab = self.page.locator("button[role='tab']:has-text('Insert'):visible, [role='tab']:has-text('Insert'):visible").first
+            if insert_tab.count() > 0:
                 insert_tab.click(force=True)
                 self.page.wait_for_timeout(250)
             self._scroll_sidebar_top()
-            self.page.wait_for_timeout(200)
+            self.page.wait_for_timeout(250)
 
             text_btn = self.page.locator(
-                "[jsname='OgE6b'], "
-                "[role='menuitem'][aria-label='Text box'], "
-                "div[role='tabpanel'] [aria-label*='Text box' i], "
-                "[aria-label*='Text box' i]"
+                "[jsname='OgE6b']:visible, "
+                "[role='menuitem'][aria-label='Text box']:visible, "
+                "div[role='tabpanel'] [aria-label*='Text box' i]:visible, "
+                "[aria-label*='Text box' i]:visible"
             ).first
 
             try:
@@ -1223,26 +1223,55 @@ class GoogleSitesAutomator:
             except Exception:
                 pass
 
-            if text_btn.is_visible():
-                text_btn.click(force=True)
-                self.page.wait_for_timeout(1000)
-
-            # 3. Target the newly created text box (wait for empty box)
             box_selector = "div[role='main'] div[contenteditable='true']:visible, div[contenteditable='true']:visible"
-            editor_box = self.page.locator(box_selector).last
 
+            if text_btn.count() > 0 and text_btn.is_visible():
+                text_btn.click(force=True)
+                self.page.wait_for_timeout(900)
+            else:
+                self.log("[CONTENT] Text box button not immediately visible, scrolling sidebar top and retrying...")
+                self._scroll_sidebar_top()
+                self.page.wait_for_timeout(300)
+                if text_btn.count() > 0:
+                    text_btn.click(force=True)
+                    self.page.wait_for_timeout(900)
+
+            # 3. Target the newly created text box (non-blocking bounded check!)
+            editor_box = self.page.locator(box_selector).last
+            found_empty = False
             for _ in range(30):
                 try:
-                    if len(editor_box.inner_text().strip()) == 0:
-                        break
+                    if self.page.locator(box_selector).count() > 0:
+                        txt = editor_box.inner_text(timeout=300).strip()
+                        if len(txt) == 0:
+                            found_empty = True
+                            break
                 except Exception:
                     pass
                 self.page.wait_for_timeout(100)
                 editor_box = self.page.locator(box_selector).last
 
+            # Fallback: if new tile stayed in placeholder / tile-selection mode, click it to enter edit mode
+            if not found_empty:
+                try:
+                    placeholder = self.page.locator("div[role='main'] p:has-text('Click to edit text'):visible, div[role='main'] [aria-label*='edit text' i]:visible").last
+                    if placeholder.count() > 0:
+                        placeholder.click(force=True, timeout=2000)
+                        self.page.wait_for_timeout(300)
+                    else:
+                        last_sec = self.page.locator("article section, div[role='main'] section").last
+                        if last_sec.count() > 0:
+                            last_sec.click(force=True, timeout=2000)
+                            self.page.keyboard.press("Enter")
+                            self.page.wait_for_timeout(300)
+                    editor_box = self.page.locator(box_selector).last
+                except Exception as e:
+                    self.log(f"[CONTENT] Fallback tile activation notice: {e}")
+
             try:
-                editor_box.click(force=True, timeout=3000)
-                self.page.wait_for_timeout(200)
+                if self.page.locator(box_selector).count() > 0:
+                    editor_box.click(force=True, timeout=3000)
+                    self.page.wait_for_timeout(200)
             except Exception as e:
                 self.log(f"[CONTENT] Notice focusing normal text box: {e}")
 
@@ -1253,13 +1282,13 @@ class GoogleSitesAutomator:
                     continue
                 if p_idx > 0:
                     self.page.keyboard.press("Enter")
-                    self.page.wait_for_timeout(150)
-                self.page.keyboard.type(clean_p, delay=2)
-                self.page.wait_for_timeout(150)
+                    self.page.wait_for_timeout(100)
+                self.page.keyboard.type(clean_p, delay=1)
+                self.page.wait_for_timeout(100)
 
             self.page.wait_for_timeout(300)
 
-            if section_style and editor_box.count() > 0:
+            if section_style and self.page.locator(box_selector).count() > 0:
                 self.set_section_color(section_style, target_element=editor_box)
 
             # Deselect cleanly

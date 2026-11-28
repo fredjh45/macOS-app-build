@@ -9,6 +9,8 @@ import json
 import logging
 from typing import Tuple, Dict, Any, Optional
 
+logger = logging.getLogger(__name__)
+
 from core.security.hwid import get_hardware_fingerprint
 from core.security.crypto_util import (
     verify_license_matches_hwid,
