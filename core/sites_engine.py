@@ -45,7 +45,12 @@ foreach ($p in $procs) {{
 }}
 """
             encoded = base64.b64encode(ps_script.encode('utf-16le')).decode('ascii')
-            subprocess.run(["powershell", "-NoProfile", "-EncodedCommand", encoded], capture_output=True, timeout=8)
+            subprocess.run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True,
+                timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
             time.sleep(0.5)
         elif sys.platform == "darwin":
             subprocess.run(["pkill", "-f", f"Google Chrome.*{base_name}"], capture_output=True, timeout=5)
@@ -222,6 +227,7 @@ class GoogleSitesAutomator:
         self.playwright = None
         self.context: Optional[BrowserContext] = None
         self.page: Optional[Page] = None
+        self._headless: bool = False
         self._ensure_folders()
 
     def _ensure_folders(self):
@@ -231,7 +237,9 @@ class GoogleSitesAutomator:
             os.makedirs(os.path.join(IMAGES_DIR, f"str-image{i}"), exist_ok=True)
 
     def launch_browser(self, headless: bool = False) -> Page:
-        attach_to_user_desktop()
+        self._headless = headless
+        if not headless:
+            attach_to_user_desktop()
         self.log("[BROWSER] Launching browser with persistent context...")
 
         # Terminate any lingering automation chrome processes and clean stale lock files
@@ -244,10 +252,11 @@ class GoogleSitesAutomator:
         browser_args = [
             "--disable-blink-features=AutomationControlled",
             "--disable-session-crashed-bubble",
-            "--start-maximized",
             "--no-sandbox",
             "--window-size=1600,1000"
         ]
+        if not headless:
+            browser_args.append("--start-maximized")
         vp = {"width": 1440, "height": 900} if headless else None
 
         def _do_launch():
@@ -294,11 +303,12 @@ class GoogleSitesAutomator:
         except Exception:
             pass
 
-        try:
-            self.page.bring_to_front()
-            bring_window_to_front()
-        except Exception:
-            pass
+        if not headless:
+            try:
+                self.page.bring_to_front()
+                bring_window_to_front()
+            except Exception:
+                pass
 
         self.page.set_default_timeout(35000)
         return self.page
@@ -390,10 +400,11 @@ class GoogleSitesAutomator:
         # Switch to newly opened tab if editor opened in new window/tab
         if len(self.context.pages) > 1:
             self.page = self.context.pages[-1]
-            try:
-                self.page.bring_to_front()
-            except Exception:
-                pass
+            if not self._headless:
+                try:
+                    self.page.bring_to_front()
+                except Exception:
+                    pass
 
         try:
             self.page.wait_for_selector("div[data-name='title'], div:has-text('Your page title'), div:has-text('Insert')", timeout=25000)
@@ -838,8 +849,9 @@ class GoogleSitesAutomator:
             try:
                 self.page.keyboard.insert_text(text)
             except Exception:
-                set_windows_clipboard_text(text)
-                self.page.keyboard.press("Control+V")
+                if not self._headless:
+                    set_windows_clipboard_text(text)
+                    self.page.keyboard.press("Control+V")
             self.page.wait_for_timeout(300)
 
             # 2. Verification (outside except, always runs!)
@@ -850,9 +862,16 @@ class GoogleSitesAutomator:
                 pass
 
             if not current_text:
-                self.log("[PASTE] Direct insert was empty, attempting clipboard paste fallback...")
-                set_windows_clipboard_text(text)
-                self.page.keyboard.press("Control+V")
+                self.log("[PASTE] Direct insert was empty, attempting isolated clipboard/keyboard fallback...")
+                if self._headless:
+                    try:
+                        self.page.evaluate("t => navigator.clipboard.writeText(t)", text)
+                        self.page.keyboard.press("Control+V")
+                    except Exception:
+                        pass
+                else:
+                    set_windows_clipboard_text(text)
+                    self.page.keyboard.press("Control+V")
                 self.page.wait_for_timeout(300)
                 try:
                     current_text = editor_locator.inner_text().strip()
