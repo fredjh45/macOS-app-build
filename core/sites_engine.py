@@ -1295,16 +1295,48 @@ class GoogleSitesAutomator:
             except Exception as e:
                 self.log(f"[CONTENT] Notice focusing normal text box: {e}")
 
-            # 4. Insert paragraphs with real keystroke typing (works 100% in headless & headed)
-            for p_idx, p in enumerate(paragraphs):
-                clean_p = p.strip()
-                if not clean_p:
-                    continue
-                if p_idx > 0:
-                    self.page.keyboard.press("Enter")
-                    self.page.wait_for_timeout(100)
-                self.page.keyboard.type(clean_p, delay=1)
-                self.page.wait_for_timeout(100)
+            # 4. Ultra-fast instant paste + keystroke commit (handles 2000+ words / 47+ paragraphs in <1s)
+            clean_paras = [p.strip() for p in paragraphs if p.strip()]
+            combined_text = "\n\n".join(clean_paras)
+            pasted_ok = False
+
+            if combined_text:
+                try:
+                    self.page.evaluate("t => navigator.clipboard.writeText(t)", combined_text)
+                    self.page.wait_for_timeout(120)
+                    self.page.keyboard.press("Control+V")
+                    self.page.wait_for_timeout(350)
+                    # Real keystroke commit so Google Sites Kix editor persists to cloud
+                    self.page.keyboard.press("Space")
+                    self.page.keyboard.press("Backspace")
+                    self.page.wait_for_timeout(250)
+                    if self.page.locator(box_selector).count() > 0:
+                        if len(editor_box.inner_text(timeout=1000).strip()) > 0:
+                            pasted_ok = True
+                except Exception:
+                    pass
+
+                if not pasted_ok and not self._headless:
+                    try:
+                        set_windows_clipboard_text(combined_text)
+                        self.page.keyboard.press("Control+V")
+                        self.page.wait_for_timeout(350)
+                        self.page.keyboard.press("Space")
+                        self.page.keyboard.press("Backspace")
+                        self.page.wait_for_timeout(250)
+                        if self.page.locator(box_selector).count() > 0:
+                            if len(editor_box.inner_text(timeout=1000).strip()) > 0:
+                                pasted_ok = True
+                    except Exception:
+                        pass
+
+                if not pasted_ok:
+                    self.log("[CONTENT] Clipboard paste fallback: fast typing paragraphs...")
+                    for p_idx, clean_p in enumerate(clean_paras):
+                        if p_idx > 0:
+                            self.page.keyboard.press("Enter")
+                        self.page.keyboard.type(clean_p, delay=0)
+                        self.page.wait_for_timeout(40)
 
             self.page.wait_for_timeout(300)
 

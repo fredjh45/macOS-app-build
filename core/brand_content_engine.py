@@ -250,6 +250,81 @@ def parse_brand_txt_file(txt_content: str) -> Dict[str, Tuple[str, str]]:
     return results
 
 
+def replace_competitor_phone_numbers(text: str, new_phone: str) -> str:
+    """
+    Detects competitor phone numbers in any format (standard, dashes, slashes, stars,
+    Unicode arrows/symbols, emojis like +55-➬11➬52➬82➬26💤09, or contiguous +551152822609)
+    and replaces them with new_phone. Normal numbers like '24/7' or '2026' are untouched.
+    """
+    if not text or not new_phone or not new_phone.strip():
+        return text
+
+    target = new_phone.strip()
+    # Match digit groups joined by 1-4 non-alphanumeric/symbol/emoji chars (excluding newlines),
+    # or contiguous 10-15 digit numbers starting with '+', plus optional trailing (BR)/(US) tag.
+    candidate_re = re.compile(
+        r"(?:\+\s*)?(?:\(\s*\d{1,4}\s*\)|\d{1,5})(?:[^\S\r\n]*[^\w\s\r\n]{1,3}[^\S\r\n]*\d{1,6}|[^\S\r\n]+\d{1,6}){1,8}(?:\s*\([A-Z]{2,3}\))?"
+        r"|\+\d{9,15}(?:\s*\([A-Z]{2,3}\))?"
+    )
+
+    def _repl(match: re.Match) -> str:
+        raw = match.group(0)
+        digits = re.sub(r"\D", "", raw)
+        # Phone numbers have 8 to 15 digits; protects 24/7, years (2026), percentages, etc.
+        if 8 <= len(digits) <= 15:
+            return target
+        return raw
+
+    return candidate_re.sub(_repl, text)
+
+
+def parse_custom_titles_txt(txt_content: str) -> List[str]:
+    """Parses line-by-line custom titles from a TXT file."""
+    return [line.strip() for line in (txt_content or "").splitlines() if line.strip()]
+
+
+def assign_custom_titles_to_brands(
+    brands: List[str],
+    titles_list: List[str],
+    source_title: str,
+    source_brand: str,
+) -> List[str]:
+    """
+    Matches each target brand to an unused title containing that brand's name.
+    If the same brand appears multiple times in 'brands' and multiple matching titles exist
+    in 'titles_list', assigns them one-by-one without duplication.
+    """
+    used_indices = set()
+    assigned: List[str] = []
+
+    for brand in brands:
+        b_clean = brand.strip()
+        b_lower = b_clean.lower()
+        tokens = [t for t in re.split(r"\s+", b_lower) if len(t) >= 3]
+
+        matched_idx = None
+        # Pass 1: exact full brand phrase match
+        for idx, title in enumerate(titles_list):
+            if idx not in used_indices and b_lower in title.lower():
+                matched_idx = idx
+                break
+
+        # Pass 2: primary brand keyword token match (e.g. 'united' for 'United Airlines')
+        if matched_idx is None and tokens:
+            for idx, title in enumerate(titles_list):
+                if idx not in used_indices and tokens[0] in title.lower():
+                    matched_idx = idx
+                    break
+
+        if matched_idx is not None:
+            used_indices.add(matched_idx)
+            assigned.append(titles_list[matched_idx])
+        else:
+            assigned.append(_smart_brand_replace(source_title, source_brand, b_clean))
+
+    return assigned
+
+
 def _smart_brand_replace(text: str, source_brand: str, target_brand: str) -> str:
     """Case-preserving replacement of source_brand with target_brand."""
     if not source_brand or not target_brand:
@@ -264,13 +339,14 @@ def generate_brand_option_a(
     source_brand: str,
     target_brand: str,
     use_contextual_ai: bool = False,
+    custom_title: Optional[str] = None,
 ) -> Tuple[str, str]:
     """
     Option A – Brand Replacement (Same Structure).
     Preserves layout, heading hierarchy, and wording largely unchanged while replacing
     source brand with target brand and updating brand-specific references.
     """
-    replaced_title = _smart_brand_replace(source_title, source_brand, target_brand)
+    replaced_title = custom_title.strip() if (custom_title and custom_title.strip()) else _smart_brand_replace(source_title, source_brand, target_brand)
     replaced_content = _smart_brand_replace(source_content, source_brand, target_brand)
 
     if not use_contextual_ai:
@@ -314,7 +390,10 @@ def generate_brand_option_b(
     reference_content = txt_content.strip() if (title_mode == "Upload Title + Content (TXT)" and txt_content.strip()) else source_content
     default_adjusted_title = _smart_brand_replace(source_title, source_brand, target_brand)
 
-    if title_mode == "Upload Title + Content (TXT)" and txt_title.strip():
+    if title_mode == "Only Custom Title (TXT)" and txt_title.strip():
+        title_instruction = f"Use this EXACT target title verbatim without changing its wording: '{txt_title.strip()}'"
+        fallback_title = txt_title.strip()
+    elif title_mode == "Upload Title + Content (TXT)" and txt_title.strip():
         title_instruction = f"Use this exact target title (with minor polish only if needed): '{txt_title.strip()}'"
         fallback_title = txt_title.strip()
     elif title_mode == "Generate Title Through AI":

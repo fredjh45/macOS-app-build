@@ -25,6 +25,9 @@ from core.brand_content_engine import (
     EMOJI_POOL,
     SAMPLE_TXT_FORMAT,
     format_phone_number,
+    replace_competitor_phone_numbers,
+    parse_custom_titles_txt,
+    assign_custom_titles_to_brands,
     generate_source_article_via_ai,
     parse_brand_txt_file,
     generate_brand_option_a,
@@ -84,6 +87,7 @@ class MultiBrandBatchWorker(QThread):
                         source_brand=job["source_brand"],
                         target_brand=brand,
                         use_contextual_ai=job.get("use_contextual_ai", False),
+                        custom_title=job.get("txt_title", "") if job.get("title_option") == "Only Custom Title (TXT)" else None,
                     )
                 else:
                     f_title, f_content = generate_brand_option_b(
@@ -126,6 +130,7 @@ class BrandStudioTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.uploaded_txt_map: Dict[str, Tuple[str, str]] = {}
+        self.custom_titles_list: List[str] = []
         self.current_version_id: Optional[int] = None
         self.source_worker: Optional[SourceGenWorker] = None
         self.batch_worker: Optional[MultiBrandBatchWorker] = None
@@ -248,6 +253,10 @@ class BrandStudioTab(QWidget):
         self.phone_preview_lbl = QLabel("Preview: —")
         self.phone_preview_lbl.setStyleSheet("color: #9ece6a; font-weight: bold;")
 
+        self.replace_phones_btn = QPushButton("Replace Competitor Numbers in Source")
+        self.replace_phones_btn.setStyleSheet("background-color: #e0af68; color: #15161e; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        self.replace_phones_btn.clicked.connect(self._replace_competitor_phones_in_source)
+
         p_row2.addWidget(QLabel("Emojis:"))
         p_row2.addWidget(self.emoji_mode_combo)
         p_row2.addWidget(self.emoji1_combo)
@@ -256,8 +265,8 @@ class BrandStudioTab(QWidget):
         p_row2.addWidget(QLabel("Number Format:"))
         p_row2.addWidget(self.phone_format_combo)
         p_row2.addWidget(self.phone_preview_lbl, 1)
+        p_row2.addWidget(self.replace_phones_btn)
         p_layout.addLayout(p_row2)
-        a_layout.addWidget(phone_group)
 
         inst_row = QHBoxLayout()
         self.instructions_input = QLineEdit()
@@ -271,6 +280,7 @@ class BrandStudioTab(QWidget):
         a_layout.addLayout(inst_row)
 
         src_layout.addWidget(self.opt_a_panel)
+        src_layout.addWidget(phone_group)
 
         # Shared / Option B Source Title & Content Box
         src_bar = QHBoxLayout()
@@ -323,25 +333,28 @@ class BrandStudioTab(QWidget):
         right_mb.addWidget(self.contextual_ai_cb)
         right_mb.addWidget(self.gen_opt_b_rad)
 
-        # Option B Title Options
+        # Title Options (Available for BOTH Option A & Option B)
         self.opt_b_title_row = QWidget()
         t_layout = QHBoxLayout(self.opt_b_title_row)
-        t_layout.setContentsMargins(16, 2, 0, 2)
-        t_layout.addWidget(QLabel("Option B Title Mode:"))
+        t_layout.setContentsMargins(0, 4, 0, 4)
+        t_layout.addWidget(QLabel("Title Mode:"))
         self.title_option_combo = QComboBox()
         self.title_option_combo.addItems([
             "Use Default Title",
+            "Only Custom Title (TXT)",
             "Upload Title + Content (TXT)",
             "Generate Title Through AI",
         ])
+        self.upload_custom_titles_btn = QPushButton("Upload Custom Titles (.txt)")
+        self.upload_custom_titles_btn.clicked.connect(self._upload_custom_titles_txt)
         self.upload_txt_btn = QPushButton("Upload Brand TXT")
         self.upload_txt_btn.clicked.connect(self._upload_brand_txt)
         self.sample_txt_btn = QPushButton("TXT Format")
         self.sample_txt_btn.clicked.connect(self._show_txt_format)
         t_layout.addWidget(self.title_option_combo, 1)
+        t_layout.addWidget(self.upload_custom_titles_btn)
         t_layout.addWidget(self.upload_txt_btn)
         t_layout.addWidget(self.sample_txt_btn)
-        self.opt_b_title_row.setEnabled(False)
         right_mb.addWidget(self.opt_b_title_row)
 
         batch_btn_row = QHBoxLayout()
@@ -424,8 +437,21 @@ class BrandStudioTab(QWidget):
 
     def _on_gen_mode_changed(self, btn_id: int, checked: bool):
         if checked:
-            self.opt_b_title_row.setEnabled(btn_id == 1)
             self.contextual_ai_cb.setEnabled(btn_id == 0)
+
+    def _replace_competitor_phones_in_source(self):
+        phones = self._get_formatted_phones()
+        if not phones:
+            QMessageBox.warning(self, "Missing Phone", "Please enter your Primary Phone Number in Phone Number & Display Design first.")
+            return
+        new_phone = phones[0]
+        cur_title = self.source_title_input.text()
+        cur_content = self.source_content_edit.toPlainText()
+        if cur_title:
+            self.source_title_input.setText(replace_competitor_phone_numbers(cur_title, new_phone))
+        if cur_content:
+            self.source_content_edit.setPlainText(replace_competitor_phone_numbers(cur_content, new_phone))
+        QMessageBox.information(self, "Replaced", f"All detected competitor phone numbers in Source Title & Content have been replaced with:\n{new_phone}")
 
     def _get_formatted_phones(self) -> List[str]:
         cc = self.phone_code_combo.currentData() or "+1"
@@ -494,6 +520,13 @@ class BrandStudioTab(QWidget):
                 self.source_title_input.setText(lines[0].strip("# ").strip())
                 self.source_content_edit.setPlainText("\n".join(lines[1:]).strip() if len(lines) > 1 else raw)
 
+    def _upload_custom_titles_txt(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Upload Custom Titles TXT (Line by Line)", "", "Text Files (*.txt)")
+        if path and os.path.exists(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                self.custom_titles_list = parse_custom_titles_txt(f.read())
+            QMessageBox.information(self, "Custom Titles Loaded", f"Loaded {len(self.custom_titles_list)} line-by-line custom title(s).")
+
     def _upload_brand_txt(self):
         path, _ = QFileDialog.getOpenFileName(self, "Upload Brand Title + Content TXT", "", "Text Files (*.txt)")
         if path and os.path.exists(path):
@@ -519,11 +552,27 @@ class BrandStudioTab(QWidget):
 
         is_opt_b = self.gen_opt_b_rad.isChecked()
         mode_name = "Option B" if is_opt_b else "Option A"
-        title_opt = self.title_option_combo.currentText() if is_opt_b else "Same Structure"
+        title_opt = self.title_option_combo.currentText()
+
+        # Auto-replace competitor phone numbers if user configured a Primary Phone
+        phones = self._get_formatted_phones()
+        if phones:
+            source_title = replace_competitor_phone_numbers(source_title, phones[0])
+            source_content = replace_competitor_phone_numbers(source_content, phones[0])
+
+        custom_assigned_titles: Optional[List[str]] = None
+        if title_opt == "Only Custom Title (TXT)":
+            if not self.custom_titles_list:
+                QMessageBox.warning(self, "Missing Custom Titles TXT", "Please click 'Upload Custom Titles (.txt)' first.")
+                return
+            custom_assigned_titles = assign_custom_titles_to_brands(
+                brands, self.custom_titles_list, source_title or "Guide", source_brand
+            )
 
         jobs = []
-        for b in brands:
+        for idx, b in enumerate(brands):
             txt_pair = self.uploaded_txt_map.get(b.lower()) or self.uploaded_txt_map.get("__default__") or ("", "")
+            c_title = custom_assigned_titles[idx] if custom_assigned_titles is not None else txt_pair[0]
             jobs.append({
                 "mode": mode_name,
                 "source_brand": source_brand,
@@ -532,7 +581,7 @@ class BrandStudioTab(QWidget):
                 "source_content": source_content,
                 "use_contextual_ai": self.contextual_ai_cb.isChecked(),
                 "title_option": title_opt,
-                "txt_title": txt_pair[0],
+                "txt_title": c_title,
                 "txt_content": txt_pair[1],
                 "topic": self.topic_input.text().strip(),
                 "keywords": self.keywords_input.text().strip(),
