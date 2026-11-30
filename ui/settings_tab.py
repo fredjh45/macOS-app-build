@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QThread, Signal
 
 from database.db import get_setting, save_settings
+from core.ai_generator import VENICE_MODELS, get_ai_provider_config
 
 class SettingsTab(QWidget):
     def __init__(self, parent=None):
@@ -131,7 +132,7 @@ class SettingsTab(QWidget):
         # Provider Selection
         ai_layout.addWidget(QLabel("Active AI Provider:"))
         self.provider_combo = QComboBox()
-        self.provider_combo.addItems(["DeepSeek", "Grok (xAI)"])
+        self.provider_combo.addItems(["DeepSeek", "Grok (xAI)", "Venice AI"])
         ai_layout.addWidget(self.provider_combo)
 
         # DeepSeek Key
@@ -147,6 +148,18 @@ class SettingsTab(QWidget):
         self.grok_key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.grok_key_input.setPlaceholderText("xai-...")
         ai_layout.addWidget(self.grok_key_input)
+
+        # Venice AI Key & Model Selector
+        ai_layout.addWidget(QLabel("Venice AI API Key:"))
+        self.venice_key_input = QLineEdit()
+        self.venice_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.venice_key_input.setPlaceholderText("VENICE_INFERENCE_KEY_...")
+        ai_layout.addWidget(self.venice_key_input)
+
+        ai_layout.addWidget(QLabel("Venice AI Model (User Selection):"))
+        self.venice_model_combo = QComboBox()
+        self.venice_model_combo.addItems(VENICE_MODELS)
+        ai_layout.addWidget(self.venice_model_combo)
 
         ai_help = QLabel(
             "Configure your preferred AI provider to automatically generate unique, SEO-optimized "
@@ -207,6 +220,12 @@ class SettingsTab(QWidget):
 
         self.deepseek_key_input.setText(get_setting("deepseek_api_key", ""))
         self.grok_key_input.setText(get_setting("grok_api_key", ""))
+        self.venice_key_input.setText(get_setting("venice_api_key", ""))
+
+        venice_model = get_setting("venice_model", VENICE_MODELS[0])
+        m_idx = self.venice_model_combo.findText(venice_model, Qt.MatchFlag.MatchFixedString)
+        if m_idx >= 0:
+            self.venice_model_combo.setCurrentIndex(m_idx)
 
     def save_settings(self):
         settings_dict = {
@@ -215,21 +234,30 @@ class SettingsTab(QWidget):
             "recovery_email": self.recovery_input.text().strip(),
             "active_ai_provider": self.provider_combo.currentText(),
             "deepseek_api_key": self.deepseek_key_input.text().strip(),
-            "grok_api_key": self.grok_key_input.text().strip()
+            "grok_api_key": self.grok_key_input.text().strip(),
+            "venice_api_key": self.venice_key_input.text().strip(),
+            "venice_model": self.venice_model_combo.currentText(),
         }
         save_settings(settings_dict)
         QMessageBox.information(self, "Success", "Settings have been successfully saved into SQLite database.")
 
     def test_ai_connection(self):
         provider = self.provider_combo.currentText()
-        if "DeepSeek" in provider:
-            key = self.deepseek_key_input.text().strip()
-            url = "https://api.deepseek.com/chat/completions"
-            model = "deepseek-chat"
+        if "Venice" in provider:
+            override_key = self.venice_key_input.text().strip()
+            override_model = self.venice_model_combo.currentText()
+        elif "DeepSeek" in provider:
+            override_key = self.deepseek_key_input.text().strip()
+            override_model = None
         else:
-            key = self.grok_key_input.text().strip()
-            url = "https://api.x.ai/v1/chat/completions"
-            model = "grok-4.3"
+            override_key = self.grok_key_input.text().strip()
+            override_model = None
+
+        _, key, url, model, extra_payload = get_ai_provider_config(
+            override_provider=provider,
+            override_api_key=override_key,
+            override_model=override_model,
+        )
 
         if not key:
             QMessageBox.warning(self, "Missing Key", f"Please enter an API key for {provider} first.")
@@ -241,17 +269,16 @@ class SettingsTab(QWidget):
                 "messages": [{"role": "user", "content": "ping"}],
                 "max_tokens": 5
             }
-            if "Grok" in provider or "grok" in provider.lower():
-                payload["reasoning_effort"] = "none"
+            payload.update(extra_payload)
 
             r = requests.post(
                 url,
                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                 json=payload,
-                timeout=12
+                timeout=15
             )
             if r.status_code == 200:
-                QMessageBox.information(self, "Success", f"{provider} API connection verified successfully.")
+                QMessageBox.information(self, "Success", f"{provider} ({model}) API connection verified successfully.")
             else:
                 QMessageBox.critical(self, "Connection Error", f"API returned status code {r.status_code}:\n{r.text[:200]}")
         except Exception as e:

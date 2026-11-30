@@ -142,18 +142,9 @@ Schema:
 
 
 def generate_structure_3_content(keyword: str, related_keywords: Optional[List[str]] = None) -> Dict[str, Any]:
-    """Generates AI content for Structure 3 using DeepSeek / Grok with robust fallback."""
-    from database.db import get_setting
-    provider = get_setting("active_ai_provider", "deepseek").lower()
-    
-    if "grok" in provider:
-        api_key = get_setting("grok_api_key", "").strip()
-        endpoint = "https://api.x.ai/v1/chat/completions"
-        model = "grok-4.3"
-    else:
-        api_key = get_setting("deepseek_api_key", "").strip()
-        endpoint = "https://api.deepseek.com/chat/completions"
-        model = "deepseek-chat"
+    """Generates AI content for Structure 3 using DeepSeek / Grok / Venice AI with robust fallback."""
+    from core.ai_generator import get_ai_provider_config
+    provider, api_key, endpoint, model, extra_payload = get_ai_provider_config()
 
     if not api_key:
         logger.warning(f"[STR-3] No API key found for {provider}. Using fallback content.")
@@ -173,6 +164,7 @@ def generate_structure_3_content(keyword: str, related_keywords: Optional[List[s
         "temperature": 0.7,
         "max_tokens": 5000
     }
+    payload.update(extra_payload)
     if "grok" in provider:
         payload["reasoning_effort"] = "none"
 

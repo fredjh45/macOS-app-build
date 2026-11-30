@@ -62,7 +62,12 @@ class MainWindow(QMainWindow):
         self.db_status_lbl.setStyleSheet("color: #9ece6a; margin-right: 15px; font-weight: 500;")
         
         provider = get_setting("active_ai_provider", "DeepSeek")
-        self.ai_status_lbl = QLabel(f"Active AI: {provider}")
+        if "venice" in provider.lower():
+            v_model = get_setting("venice_model", "deepseek-v4-1-flash-1017-uncensored")
+            provider_display = f"{provider} ({v_model})"
+        else:
+            provider_display = provider
+        self.ai_status_lbl = QLabel(f"Active AI: {provider_display}")
         self.ai_status_lbl.setStyleSheet("color: #7aa2f7; margin-right: 15px; font-weight: 500;")
 
         self.status_bar.addPermanentWidget(self.db_status_lbl)

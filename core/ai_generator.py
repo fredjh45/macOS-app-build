@@ -16,6 +16,35 @@ logger = logging.getLogger(__name__)
 
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 GROK_ENDPOINT = "https://api.x.ai/v1/chat/completions"
+VENICE_ENDPOINT = "https://api.venice.ai/api/v1/chat/completions"
+
+VENICE_MODELS = [
+    "deepseek-v4-1-flash-1017-uncensored",
+    "e2ee-deepseek-v4-1-flash-1017-abliterated",
+    "deepseek-v4-1-flash-uncensored",
+]
+
+
+def get_ai_provider_config(
+    override_provider: Optional[str] = None,
+    override_api_key: Optional[str] = None,
+    override_model: Optional[str] = None,
+):
+    """Returns (provider_key, api_key, endpoint, model, extra_payload) for the active AI provider."""
+    provider = (override_provider or get_setting("active_ai_provider", "deepseek")).strip().lower()
+
+    if "venice" in provider:
+        api_key = (override_api_key if override_api_key is not None else get_setting("venice_api_key", "")).strip()
+        endpoint = VENICE_ENDPOINT
+        model = (override_model or get_setting("venice_model", VENICE_MODELS[0])).strip() or VENICE_MODELS[0]
+        return "venice", api_key, endpoint, model, {}
+
+    if "grok" in provider:
+        api_key = (override_api_key if override_api_key is not None else get_setting("grok_api_key", "")).strip()
+        return "grok", api_key, GROK_ENDPOINT, "grok-4.3", {"reasoning_effort": "none"}
+
+    api_key = (override_api_key if override_api_key is not None else get_setting("deepseek_api_key", "")).strip()
+    return "deepseek", api_key, DEEPSEEK_ENDPOINT, "deepseek-chat", {}
 
 def build_system_prompt(structure: Any) -> str:
     elements = getattr(structure, "elements", [])
@@ -57,23 +86,17 @@ def generate_ai_content(
     override_provider: Optional[str] = None
 ) -> Dict[str, Any]:
     structure = get_structure_by_id(structure_id)
-    provider = override_provider or get_setting("active_ai_provider", "deepseek").lower()
-    
-    if "grok" in provider:
-        api_key = override_api_key or get_setting("grok_api_key", "")
-        endpoint = GROK_ENDPOINT
-        model = "grok-4.3"
-    else:
-        api_key = override_api_key or get_setting("deepseek_api_key", "")
-        endpoint = DEEPSEEK_ENDPOINT
-        model = "deepseek-chat"
+    provider, api_key, endpoint, model, extra_payload = get_ai_provider_config(
+        override_provider=override_provider,
+        override_api_key=override_api_key,
+    )
 
     if not api_key:
         logger.warning(f"No API key configured for {provider}. Using rich fallback template.")
         return generate_fallback_content(keyword, structure)
 
     headers = {
-        "Authorization": f"Bearer {api_key.strip()}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json"
     }
 
@@ -90,8 +113,7 @@ def generate_ai_content(
         "temperature": 0.7,
         "max_tokens": 2500
     }
-    if "grok" in provider:
-        payload["reasoning_effort"] = "none"
+    payload.update(extra_payload)
 
     try:
         response = requests.post(endpoint, headers=headers, json=payload, timeout=60)
