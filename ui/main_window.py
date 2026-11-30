@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt
 from ui.post_tab import PostTab
 from ui.brand_studio_tab import BrandStudioTab
 from ui.accounts_tab import AccountsTab
+from ui.dashboard_tab import DashboardTab
 from ui.settings_tab import SettingsTab
 from ui.styles import DARK_STYLESHEET
 from database.db import get_setting
@@ -62,7 +63,15 @@ class MainWindow(QMainWindow):
             "Google Accounts"
         )
 
-        # 4. Settings Tab
+        # 4. Publishing Dashboard Tab
+        self.dashboard_tab = DashboardTab(self)
+        self.tabs.addTab(
+            self.dashboard_tab,
+            style.standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton),
+            "Publishing Dashboard"
+        )
+
+        # 5. Settings Tab
         self.settings_tab = SettingsTab(self)
         self.tabs.addTab(
             self.settings_tab,

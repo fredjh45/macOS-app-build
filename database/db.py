@@ -69,6 +69,27 @@ def init_db():
                 last_sync DATETIME
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS publishing_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                version_id INTEGER,
+                source_content TEXT,
+                target_brand TEXT,
+                title_option TEXT,
+                final_title TEXT,
+                generated_content TEXT,
+                account_id INTEGER,
+                account_label TEXT,
+                site_name TEXT,
+                site_url TEXT,
+                url_slug TEXT,
+                published_url TEXT DEFAULT '',
+                publish_date DATETIME,
+                publish_status TEXT DEFAULT 'PENDING',
+                error_details TEXT DEFAULT ''
+            )
+        """)
         conn.commit()
 
 def get_setting(key: str, default: str = "") -> str:
@@ -249,6 +270,80 @@ def delete_google_account(account_id: int) -> None:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM google_accounts WHERE id = ?", (account_id,))
         conn.commit()
+
+def add_publishing_record(
+    version_id: int,
+    source_content: str,
+    target_brand: str,
+    title_option: str,
+    final_title: str,
+    generated_content: str,
+    account_id: int,
+    account_label: str,
+    site_name: str,
+    site_url: str,
+    url_slug: str,
+) -> int:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO publishing_records (
+                version_id, source_content, target_brand, title_option, final_title,
+                generated_content, account_id, account_label, site_name, site_url,
+                url_slug, publish_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+        """, (
+            version_id, source_content, target_brand, title_option, final_title,
+            generated_content, account_id, account_label, site_name, site_url, url_slug
+        ))
+        conn.commit()
+        return cursor.lastrowid
+
+def update_publishing_record(
+    record_id: int,
+    published_url: Optional[str] = None,
+    publish_status: Optional[str] = None,
+    error_details: Optional[str] = None,
+    url_slug: Optional[str] = None,
+    publish_date: Optional[str] = None,
+) -> None:
+    fields, values = [], []
+    if published_url is not None:
+        fields.append("published_url = ?")
+        values.append(published_url)
+    if publish_status is not None:
+        fields.append("publish_status = ?")
+        values.append(publish_status)
+    if error_details is not None:
+        fields.append("error_details = ?")
+        values.append(error_details)
+    if url_slug is not None:
+        fields.append("url_slug = ?")
+        values.append(url_slug)
+    if publish_date is not None:
+        fields.append("publish_date = ?")
+        values.append(publish_date)
+    if not fields:
+        return
+    values.append(record_id)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(f"UPDATE publishing_records SET {', '.join(fields)} WHERE id = ?", values)
+        conn.commit()
+
+def get_publishing_records(limit: int = 200) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM publishing_records ORDER BY id DESC LIMIT ?", (limit,))
+        rows = cursor.fetchall()
+        return [dict(row) for row in rows]
+
+def get_publishing_record_by_id(record_id: int) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM publishing_records WHERE id = ?", (record_id,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
 
 # Initialize DB when module loaded
 init_db()

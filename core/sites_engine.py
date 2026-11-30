@@ -3395,5 +3395,136 @@ class GoogleSitesAutomator:
         time.sleep(1)
         return self.is_logged_in_google()
 
+    def open_existing_site(self, site_title: str, site_url: str = "") -> bool:
+        """Opens an existing Google Site from the homescreen or direct edit URL."""
+        try:
+            if site_url and site_url.startswith("http") and "/d/" in site_url:
+                self.log(f"[SITE] Opening existing Google Site via URL: {site_title}")
+                self.page.goto(site_url, wait_until="domcontentloaded", timeout=25000)
+                self.page.wait_for_timeout(4000)
+            else:
+                self.log(f"[SITE] Opening existing Google Site from homescreen: {site_title}")
+                self.page.goto("https://sites.google.com/u/0/", wait_until="domcontentloaded", timeout=25000)
+                self.page.wait_for_timeout(4000)
+                if "accounts.google.com" in self.page.url:
+                    return False
+
+                clicked = False
+                if site_url and site_url.startswith("site-card://"):
+                    try:
+                        idx = int(site_url.replace("site-card://", "").strip())
+                        cards = self.page.locator("div.docs-homescreen-grid-item, div.docs-homescreen-list-item")
+                        if idx < cards.count():
+                            cards.nth(idx).click()
+                            clicked = True
+                    except Exception:
+                        pass
+
+                if not clicked:
+                    card = self.page.locator(
+                        f"div.docs-homescreen-grid-item:has-text('{site_title[:40]}'), "
+                        f"div.docs-homescreen-list-item:has-text('{site_title[:40]}')"
+                    ).first
+                    if card.count() > 0:
+                        card.click()
+                        clicked = True
+
+                if not clicked:
+                    return False
+                self.page.wait_for_timeout(5000)
+
+            if len(self.context.pages) > 1:
+                self.page = self.context.pages[-1]
+
+            self.page.wait_for_selector("div[data-name='title'], div:has-text('Your page title'), button[role='tab']:has-text('Insert')", timeout=25000)
+            self.log(f"[SUCCESS] Opened existing site editor: {site_title}")
+            return True
+        except Exception as e:
+            self.log(f"[SITE] Failed to open existing site '{site_title}': {e}")
+            return False
+
+    def create_new_page_in_site(self, page_title: str, page_slug: str = "") -> bool:
+        """Creates a new page inside an open Google Site via the Pages tab."""
+        try:
+            pages_tab = self.page.locator("button[role='tab']:has-text('Pages'):visible, [role='tab']:has-text('Pages'):visible").first
+            if pages_tab.count() > 0:
+                pages_tab.click(force=True)
+                self.page.wait_for_timeout(600)
+
+            add_btn = self.page.locator(
+                "[aria-label*='New page' i]:visible, "
+                "[aria-label*='Add page' i]:visible, "
+                "div[role='tabpanel'] button[aria-label*='page' i]:visible"
+            ).last
+            if add_btn.count() == 0:
+                return False
+            add_btn.click(force=True)
+            self.page.wait_for_timeout(700)
+
+            name_input = self.page.locator("div[role='dialog'] input[type='text']:visible, div[role='dialog'] input:visible").first
+            if name_input.count() > 0:
+                name_input.click()
+                self.page.keyboard.press("Control+A")
+                self.page.keyboard.type(page_title[:80], delay=5)
+                self.page.wait_for_timeout(200)
+
+            if page_slug:
+                adv = self.page.locator("div[role='dialog'] :text('Advanced'):visible").first
+                if adv.count() > 0:
+                    adv.click(force=True)
+                    self.page.wait_for_timeout(300)
+                    slug_inp = self.page.locator("div[role='dialog'] input[type='text']:visible").last
+                    if slug_inp.count() > 0:
+                        slug_inp.click()
+                        self.page.keyboard.press("Control+A")
+                        self.page.keyboard.type(page_slug, delay=5)
+
+            done_btn = self.page.locator("div[role='dialog'] button:has-text('Done'), div[role='dialog'] div[role='button']:has-text('Done')").last
+            if done_btn.count() > 0:
+                done_btn.click(force=True)
+            else:
+                self.page.keyboard.press("Enter")
+            self.page.wait_for_timeout(1500)
+
+            # Switch back to Insert tab so content widgets are ready
+            insert_tab = self.page.locator("button[role='tab']:has-text('Insert'):visible, [role='tab']:has-text('Insert'):visible").first
+            if insert_tab.count() > 0:
+                insert_tab.click(force=True)
+                self.page.wait_for_timeout(400)
+            return True
+        except Exception as e:
+            self.log(f"[PAGE] Error creating new page in existing site: {e}")
+            return False
+
+    def publish_brand_page(
+        self,
+        final_title: str,
+        final_content: str,
+        url_slug: str,
+        site_title: str = "Create New Blank Site",
+        site_url: str = "",
+    ) -> Optional[str]:
+        """Publishes an approved brand version either as a new Blank Site or as a New Page in an existing Google Site."""
+        paragraphs = [p.strip() for p in final_content.split("\n\n") if p.strip()]
+        if not paragraphs and final_content.strip():
+            paragraphs = [final_content.strip()]
+
+        is_existing = bool(site_title and site_title != "Create New Blank Site")
+        if is_existing:
+            if not self.open_existing_site(site_title, site_url):
+                raise RuntimeError(f"Could not open existing site '{site_title}'. Ensure account is connected.")
+            if not self.create_new_page_in_site(final_title, page_slug=url_slug):
+                raise RuntimeError(f"Could not create new page '{final_title}' inside '{site_title}'.")
+            self.set_header_title(final_title, enforce_length=False)
+            self.add_normal_text_box(paragraphs)
+            return self.publish_and_get_url(url_slug)
+        else:
+            if not self.create_blank_site():
+                raise RuntimeError("Failed to initialize new blank Google Site.")
+            self.set_document_name(final_title)
+            self.set_header_title(final_title, enforce_length=False)
+            self.add_normal_text_box(paragraphs)
+            return self.publish_and_get_url(url_slug)
+
 
 
