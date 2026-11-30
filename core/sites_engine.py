@@ -3080,6 +3080,15 @@ class GoogleSitesAutomator:
                         self.log("[PUBLISH] Publish clicked via fallback locator.")
 
                 self.page.wait_for_timeout(4000)
+            else:
+                # Existing already-published site opens 'Review changes and publish' screen
+                self.log("[PUBLISH] Existing site review screen detected. Clicking Publish confirm...")
+                review_pub = self.page.locator(
+                    "div[role='button']:has-text('Publish'):visible, button:has-text('Publish'):visible"
+                ).last
+                if review_pub.count() > 0 and review_pub.is_visible():
+                    review_pub.click(force=True)
+                    self.page.wait_for_timeout(4000)
 
             # 4. Extract Genuine Live Published URL
             # Loop check for up to 16 seconds (Google Sites server deployment takes 3-6s)
