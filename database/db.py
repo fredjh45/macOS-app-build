@@ -55,6 +55,20 @@ def init_db():
                 error_details TEXT DEFAULT ''
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS google_accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                account_label TEXT NOT NULL,
+                profile_dir TEXT NOT NULL,
+                status TEXT DEFAULT 'NOT CONNECTED',
+                available_sites_json TEXT DEFAULT '[]',
+                selected_site_title TEXT DEFAULT 'Create New Blank Site',
+                selected_site_url TEXT DEFAULT '',
+                publishing_enabled INTEGER DEFAULT 1,
+                last_sync DATETIME
+            )
+        """)
         conn.commit()
 
 def get_setting(key: str, default: str = "") -> str:
@@ -175,6 +189,65 @@ def clear_brand_versions() -> None:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM brand_versions")
+        conn.commit()
+
+def add_google_account(account_label: str, profile_dir: str) -> int:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO google_accounts (account_label, profile_dir, status, selected_site_title)
+            VALUES (?, ?, 'NOT CONNECTED', 'Create New Blank Site')
+        """, (account_label.strip(), profile_dir))
+        conn.commit()
+        return cursor.lastrowid
+
+def get_google_accounts() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM google_accounts ORDER BY id ASC")
+        rows = cursor.fetchall()
+        return [dict(row) for row in rows]
+
+def update_google_account(
+    account_id: int,
+    status: Optional[str] = None,
+    available_sites_json: Optional[str] = None,
+    selected_site_title: Optional[str] = None,
+    selected_site_url: Optional[str] = None,
+    publishing_enabled: Optional[int] = None,
+    last_sync: Optional[str] = None,
+) -> None:
+    fields, values = [], []
+    if status is not None:
+        fields.append("status = ?")
+        values.append(status)
+    if available_sites_json is not None:
+        fields.append("available_sites_json = ?")
+        values.append(available_sites_json)
+    if selected_site_title is not None:
+        fields.append("selected_site_title = ?")
+        values.append(selected_site_title)
+    if selected_site_url is not None:
+        fields.append("selected_site_url = ?")
+        values.append(selected_site_url)
+    if publishing_enabled is not None:
+        fields.append("publishing_enabled = ?")
+        values.append(publishing_enabled)
+    if last_sync is not None:
+        fields.append("last_sync = ?")
+        values.append(last_sync)
+    if not fields:
+        return
+    values.append(account_id)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(f"UPDATE google_accounts SET {', '.join(fields)} WHERE id = ?", values)
+        conn.commit()
+
+def delete_google_account(account_id: int) -> None:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM google_accounts WHERE id = ?", (account_id,))
         conn.commit()
 
 # Initialize DB when module loaded

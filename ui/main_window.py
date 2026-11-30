@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 
 from ui.post_tab import PostTab
 from ui.brand_studio_tab import BrandStudioTab
+from ui.accounts_tab import AccountsTab
 from ui.settings_tab import SettingsTab
 from ui.styles import DARK_STYLESHEET
 from database.db import get_setting
@@ -53,7 +54,15 @@ class MainWindow(QMainWindow):
             "Multi-Brand Studio"
         )
 
-        # 3. Settings Tab
+        # 3. Google Accounts Tab
+        self.accounts_tab = AccountsTab(self)
+        self.tabs.addTab(
+            self.accounts_tab,
+            style.standardIcon(QStyle.StandardPixmap.SP_ComputerIcon),
+            "Google Accounts"
+        )
+
+        # 4. Settings Tab
         self.settings_tab = SettingsTab(self)
         self.tabs.addTab(
             self.settings_tab,

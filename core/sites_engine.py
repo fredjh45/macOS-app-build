@@ -222,8 +222,9 @@ def enforce_title_60_70(title: str, keyword: str = "") -> str:
     return title
 
 class GoogleSitesAutomator:
-    def __init__(self, log_callback: Optional[Callable[[str], None]] = None):
+    def __init__(self, log_callback: Optional[Callable[[str], None]] = None, profile_dir: Optional[str] = None):
         self.log = log_callback or (lambda msg: logger.info(msg))
+        self.profile_dir = profile_dir or PROFILE_DIR
         self.playwright = None
         self.context: Optional[BrowserContext] = None
         self.page: Optional[Page] = None
@@ -231,7 +232,7 @@ class GoogleSitesAutomator:
         self._ensure_folders()
 
     def _ensure_folders(self):
-        os.makedirs(PROFILE_DIR, exist_ok=True)
+        os.makedirs(self.profile_dir, exist_ok=True)
         os.makedirs(URLS_DIR, exist_ok=True)
         for i in range(1, 5):
             os.makedirs(os.path.join(IMAGES_DIR, f"str-image{i}"), exist_ok=True)
@@ -243,7 +244,7 @@ class GoogleSitesAutomator:
         self.log("[BROWSER] Launching browser with persistent context...")
 
         # Terminate any lingering automation chrome processes and clean stale lock files
-        cleanup_profile_locks(PROFILE_DIR)
+        cleanup_profile_locks(self.profile_dir)
         time.sleep(0.5)
 
         if not self.playwright:
@@ -262,7 +263,7 @@ class GoogleSitesAutomator:
         def _do_launch():
             try:
                 return self.playwright.chromium.launch_persistent_context(
-                    user_data_dir=PROFILE_DIR,
+                    user_data_dir=self.profile_dir,
                     channel="chrome",
                     headless=headless,
                     viewport=vp,
@@ -274,7 +275,7 @@ class GoogleSitesAutomator:
                     raise e_chrome
                 self.log(f"[BROWSER] Google Chrome channel not default, using Chromium: {e_chrome}")
                 return self.playwright.chromium.launch_persistent_context(
-                    user_data_dir=PROFILE_DIR,
+                    user_data_dir=self.profile_dir,
                     headless=headless,
                     user_agent=user_agent_str,
                     viewport=vp,
@@ -287,7 +288,7 @@ class GoogleSitesAutomator:
             err_lower = str(e).lower()
             if "already in use" in err_lower or "existing browser session" in err_lower or "processsingleton" in err_lower or "lock file" in err_lower:
                 self.log("[BROWSER] Profile is locked by another Chromium instance. Performing deep cleanup...")
-                cleanup_profile_locks(PROFILE_DIR)
+                cleanup_profile_locks(self.profile_dir)
                 time.sleep(1.5)
                 self.context = _do_launch()
             else:
@@ -3267,7 +3268,47 @@ class GoogleSitesAutomator:
                 self.playwright = None
         except Exception:
             pass
-        cleanup_profile_locks(PROFILE_DIR)
+        cleanup_profile_locks(self.profile_dir)
+
+    def fetch_account_google_sites(self) -> Tuple[bool, List[Dict[str, str]], str]:
+        """Fetches all existing Google Sites for the account associated with self.profile_dir."""
+        try:
+            self.launch_browser(headless=True)
+            self.page.goto("https://sites.google.com/u/0/", wait_until="domcontentloaded", timeout=25000)
+            self.page.wait_for_timeout(3500)
+            if "accounts.google.com" in self.page.url:
+                return False, [], "Google account is not signed in. Please click Connect / Login first."
+
+            sites = self.page.evaluate("""() => {
+                const results = [];
+                const seen = new Set();
+                const cards = Array.from(document.querySelectorAll(
+                    "div.docs-homescreen-grid-item, div.docs-homescreen-list-item"
+                ));
+                for (let idx = 0; idx < cards.length; idx++) {
+                    const c = cards[idx];
+                    const titleEl = c.querySelector(".docs-homescreen-grid-item-title, .docs-homescreen-list-item-title");
+                    let title = titleEl ? (titleEl.getAttribute("title") || titleEl.innerText || "").trim() : "";
+                    if (!title) {
+                        const lines = (c.innerText || "").split("\\n").map(s => s.trim()).filter(Boolean);
+                        if (lines.length > 0) title = lines[0];
+                    }
+                    const idHolder = c.querySelector("[data-id]") || c;
+                    const dataId = idHolder.getAttribute("data-id") || "";
+                    const linkEl = c.querySelector("a[href*='/d/']");
+                    let url = linkEl ? linkEl.href : (dataId && dataId !== "_gd" ? `https://sites.google.com/d/${dataId}/edit` : `site-card://${idx}`);
+                    if (title && !seen.has(title + "::" + idx)) {
+                        seen.add(title + "::" + idx);
+                        results.push({ title, url });
+                    }
+                }
+                return results;
+            }""")
+            return True, sites, ""
+        except Exception as e:
+            return False, [], str(e)
+        finally:
+            self.close()
 
     def is_logged_in_google(self) -> bool:
         """Quickly checks if current profile is authenticated on Google Sites."""
@@ -3285,7 +3326,7 @@ class GoogleSitesAutomator:
     def run_interactive_login(self, status_callback: Optional[Callable[[str], None]] = None) -> bool:
         """Launches real native Chrome with persistent profile for manual Google login and waits until closed."""
         cb = status_callback or (lambda msg: None)
-        cleanup_profile_locks(PROFILE_DIR)
+        cleanup_profile_locks(self.profile_dir)
         time.sleep(0.5)
 
         # 1. Search for installed Google Chrome executable
@@ -3320,7 +3361,7 @@ class GoogleSitesAutomator:
             cb("Launching real Google Chrome window...")
             cmd = [
                 chrome_exe,
-                f"--user-data-dir={PROFILE_DIR}",
+                f"--user-data-dir={self.profile_dir}",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--start-maximized",
@@ -3329,7 +3370,7 @@ class GoogleSitesAutomator:
             proc = subprocess.Popen(cmd)
             cb("Chrome is open. Sign in with your Google Account, then close Chrome when done.")
             proc.wait()
-            cleanup_profile_locks(PROFILE_DIR)
+            cleanup_profile_locks(self.profile_dir)
             time.sleep(1)
         else:
             # Fallback to Playwright if chrome.exe not directly found
