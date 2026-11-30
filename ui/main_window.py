@@ -80,6 +80,25 @@ class MainWindow(QMainWindow):
         )
 
         layout.addWidget(self.tabs)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+    def _on_tab_changed(self, idx: int):
+        w = self.tabs.widget(idx)
+        if w is self.dashboard_tab:
+            self.dashboard_tab.refresh_dashboard()
+        elif w is self.accounts_tab:
+            self.accounts_tab.refresh_accounts_table()
+        elif w is self.brand_studio_tab:
+            self.brand_studio_tab._refresh_review_table()
+
+    def refresh_ai_status(self):
+        provider = get_setting("active_ai_provider", "DeepSeek")
+        if "venice" in provider.lower():
+            v_model = get_setting("venice_model", "deepseek-v4-1-flash-1017-uncensored")
+            provider_display = f"{provider} ({v_model})"
+        else:
+            provider_display = provider
+        self.ai_status_lbl.setText(f"Active AI: {provider_display}")
 
     def _init_status_bar(self):
         self.status_bar = QStatusBar(self)

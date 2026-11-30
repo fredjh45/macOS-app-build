@@ -149,10 +149,44 @@ class DashboardTab(QWidget):
 
     def refresh_dashboard(self):
         records = get_publishing_records(limit=200)
-        self._records_cache = {r["id"]: r for r in records}
-        self.table.setRowCount(len(records))
+        published_version_ids = {r.get("version_id") for r in records if r.get("version_id")}
+        approved_pending = [
+            v for v in get_brand_versions(limit=200)
+            if v.get("approval_status") == "APPROVED" and v.get("id") not in published_version_ids
+        ]
 
-        for i, r in enumerate(records):
+        enabled_accounts = [a for a in get_google_accounts() if a.get("publishing_enabled")]
+        default_acc_lbl = enabled_accounts[0]["account_label"] if enabled_accounts else "(Enable an Account)"
+        default_site_lbl = (enabled_accounts[0].get("selected_site_title") or "Create New Blank Site") if enabled_accounts else "—"
+
+        display_rows: List[Dict[str, Any]] = []
+        for idx, v in enumerate(approved_pending):
+            acc = enabled_accounts[idx % len(enabled_accounts)] if enabled_accounts else None
+            display_rows.append({
+                "id": f"A-{v['id']}",
+                "target_brand": v.get("target_brand", ""),
+                "title_option": v.get("title_option", ""),
+                "final_title": v.get("final_title", ""),
+                "account_label": acc["account_label"] if acc else default_acc_lbl,
+                "site_name": (acc.get("selected_site_title") or "Create New Blank Site") if acc else default_site_lbl,
+                "url_slug": "(auto on publish)",
+                "published_url": "",
+                "publish_date": v.get("created_at", ""),
+                "publish_status": "READY (APPROVED)",
+                "error_details": "",
+                "generated_content": v.get("final_content", ""),
+                "source_content": v.get("source_content", ""),
+                "_is_ready": True,
+            })
+
+        for r in records:
+            display_rows.append(r)
+
+        self._row_records = display_rows
+        self._records_cache = {r["id"]: r for r in records}
+        self.table.setRowCount(len(display_rows))
+
+        for i, r in enumerate(display_rows):
             rid = r["id"]
             st = r.get("publish_status", "PENDING")
 
@@ -171,11 +205,13 @@ class DashboardTab(QWidget):
                 st_item.setForeground(Qt.green)
             elif st == "FAILED":
                 st_item.setForeground(Qt.red)
+            elif "READY" in st:
+                st_item.setForeground(Qt.cyan)
             else:
                 st_item.setForeground(Qt.yellow)
             self.table.setItem(i, 9, st_item)
 
-            if st == "FAILED":
+            if st == "FAILED" and not r.get("_is_ready"):
                 retry_btn = QPushButton("Retry")
                 retry_btn.setStyleSheet("background-color: #e0af68; color: #15161e; font-weight: bold; padding: 3px 10px; font-size: 11px; border-radius: 4px;")
                 retry_btn.clicked.connect(lambda _ch, rec_id=rid: self._retry_record(rec_id))
@@ -183,12 +219,16 @@ class DashboardTab(QWidget):
             else:
                 self.table.setItem(i, 10, QTableWidgetItem("—"))
 
+        self.status_lbl.setText(
+            f"Ready to Publish: {len(approved_pending)} approved brand(s) | Published History: {len(records)} record(s)"
+        )
+
     def _on_row_selected(self):
         sel = self.table.selectedItems()
         if not sel:
             return
-        rid = int(self.table.item(sel[0].row(), 0).text())
-        rec = self._records_cache.get(rid)
+        row_idx = sel[0].row()
+        rec = self._row_records[row_idx] if 0 <= row_idx < len(getattr(self, "_row_records", [])) else None
         if rec:
             self.detail_url_edit.setText(rec.get("published_url") or "")
             summary = (

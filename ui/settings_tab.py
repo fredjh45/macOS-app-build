@@ -239,6 +239,9 @@ class SettingsTab(QWidget):
             "venice_model": self.venice_model_combo.currentText(),
         }
         save_settings(settings_dict)
+        mw = self.window()
+        if hasattr(mw, "refresh_ai_status"):
+            mw.refresh_ai_status()
         QMessageBox.information(self, "Success", "Settings have been successfully saved into SQLite database.")
 
     def test_ai_connection(self):
