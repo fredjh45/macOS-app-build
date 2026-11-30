@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from ui.post_tab import PostTab
+from ui.brand_studio_tab import BrandStudioTab
 from ui.settings_tab import SettingsTab
 from ui.styles import DARK_STYLESHEET
 from database.db import get_setting
@@ -44,7 +45,15 @@ class MainWindow(QMainWindow):
             "Post Workstation"
         )
 
-        # 2. Settings Tab
+        # 2. Multi-Brand Studio Tab
+        self.brand_studio_tab = BrandStudioTab(self)
+        self.tabs.addTab(
+            self.brand_studio_tab,
+            style.standardIcon(QStyle.StandardPixmap.SP_FileDialogListView),
+            "Multi-Brand Studio"
+        )
+
+        # 3. Settings Tab
         self.settings_tab = SettingsTab(self)
         self.tabs.addTab(
             self.settings_tab,

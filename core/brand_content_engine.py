@@ -1,0 +1,354 @@
+"""
+Multi-Brand Content Generation & Phone Design Engine (Phase 2).
+Supports:
+- Option A: New source content generation via active AI provider (DeepSeek / Grok / Venice AI)
+  with Topic, Keywords, Source Brand, Country, Language, Word Count, Instructions,
+  Country Phone Codes, Emoji Design (None / 3 Selected / 3 Random), and Number Formatting.
+- Option B: Existing ranking content preservation.
+- Multi-Brand Option A: Same Structure Brand Replacement.
+- Multi-Brand Option B: Brand Replacement + ~30% Mandatory AI Rewriting with 3 Title Options
+  (Use Default Title / Upload Title+Content TXT / Generate Title via AI).
+"""
+
+import json
+import logging
+import random
+import re
+from typing import Any, Dict, List, Optional, Tuple
+import requests
+
+from core.ai_generator import get_ai_provider_config
+
+logger = logging.getLogger(__name__)
+
+COUNTRY_PHONE_CODES = [
+    ("United States / Canada (+1)", "+1"),
+    ("United Kingdom (+44)", "+44"),
+    ("India (+91)", "+91"),
+    ("Australia (+61)", "+61"),
+    ("Spain (+34)", "+34"),
+    ("Germany (+49)", "+49"),
+    ("Italy (+39)", "+39"),
+    ("France (+33)", "+33"),
+    ("Brazil (+55)", "+55"),
+    ("Mexico (+52)", "+52"),
+    ("UAE (+971)", "+971"),
+    ("Singapore (+65)", "+65"),
+]
+
+TARGET_COUNTRIES = [
+    "United States", "United Kingdom", "Canada", "Australia", "India",
+    "Spain", "Germany", "Italy", "France", "Brazil", "Mexico", "UAE", "Singapore"
+]
+
+LANGUAGES = [
+    "English", "Spanish", "Portuguese", "German", "Italian", "French"
+]
+
+PHONE_FORMAT_OPTIONS = [
+    "No Changes", ":", "'", ".", "_", "-", "~", "*", ";", "|"
+]
+
+EMOJI_POOL = [
+    "📞", "☎️", "📱", "✈️", "🛫", "💬", "✅", "⚡", "🌐", "🔔", "⭐", "🎧", "🕒", "💼"
+]
+
+SAMPLE_TXT_FORMAT = """===
+BRAND: United Airlines
+TITLE: How to Contact United Airlines Customer Support 24/7
+CONTENT:
+United Airlines provides dedicated 24/7 customer assistance for flight bookings, cancellations, and baggage inquiries.
+
+How Do I Reach United Airlines?
+You can reach United Airlines support via their official help desk or phone support line for immediate travel assistance.
+===
+BRAND: American Airlines
+TITLE: American Airlines Help Desk & Reservations Guide
+CONTENT:
+American Airlines offers round-the-clock support for reservations, itinerary changes, and loyalty program queries.
+==="""
+
+
+def format_phone_number(
+    raw_number: str,
+    country_code: str = "+1",
+    separator: str = "No Changes",
+    emoji_mode: str = "None",
+    selected_emojis: Optional[List[str]] = None,
+) -> str:
+    """Formats a phone number with country code, separator style, and optional 3 emojis."""
+    num = (raw_number or "").strip()
+    if not num:
+        return ""
+
+    # Prepend country code if user entered local digits without '+'
+    if not num.startswith("+") and country_code:
+        digits_only = re.sub(r"[^\d]", "", num)
+        cc_digits = re.sub(r"[^\d]", "", country_code)
+        if digits_only and not digits_only.startswith(cc_digits):
+            num = f"{country_code} {num}"
+
+    if separator and separator != "No Changes":
+        digits = re.sub(r"[^\d+]", "", num)
+        # Group cleanly: e.g. +1-800-555-0199 or 3-3-4 chunks
+        if digits.startswith("+"):
+            cc_len = len(re.sub(r"[^\d]", "", country_code)) if country_code else 1
+            prefix = digits[: 1 + cc_len]
+            rest = digits[1 + cc_len :]
+        else:
+            prefix = ""
+            rest = digits
+
+        if len(rest) >= 10:
+            chunks = [rest[:3], rest[3:6], rest[6:]]
+        elif len(rest) >= 6:
+            chunks = [rest[:3], rest[3:]]
+        else:
+            chunks = [rest] if rest else []
+
+        parts = ([prefix] if prefix else []) + chunks
+        formatted = separator.join(parts)
+    else:
+        formatted = num
+
+    emojis_prefix = ""
+    if emoji_mode == "Random Three Emojis":
+        chosen = random.sample(EMOJI_POOL, 3)
+        emojis_prefix = "".join(chosen) + " "
+    elif emoji_mode == "Select Three Emojis" and selected_emojis:
+        chosen = [e for e in selected_emojis if e][:3]
+        if chosen:
+            emojis_prefix = "".join(chosen) + " "
+
+    return f"{emojis_prefix}{formatted}".strip()
+
+
+def _call_active_ai(system_prompt: str, user_prompt: str, max_tokens: int = 4000, temperature: float = 0.7) -> str:
+    """Calls the configured active AI provider (DeepSeek / Grok / Venice AI)."""
+    provider, api_key, endpoint, model, extra_payload = get_ai_provider_config()
+    if not api_key:
+        raise RuntimeError(f"API key is not configured for active AI provider '{provider}'. Please set it in Settings.")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload: Dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    payload.update(extra_payload)
+
+    resp = requests.post(endpoint, headers=headers, json=payload, timeout=90)
+    if resp.status_code != 200:
+        raise RuntimeError(f"{provider} API error ({resp.status_code}): {resp.text[:300]}")
+    return resp.json()["choices"][0]["message"]["content"].strip()
+
+
+def _extract_json_object(raw_text: str) -> Dict[str, Any]:
+    text = raw_text.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    text = text.strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        text = text[start : end + 1]
+    return json.loads(text)
+
+
+def generate_source_article_via_ai(
+    topic: str,
+    keywords: str,
+    source_brand: str,
+    country: str,
+    language: str,
+    word_count: int,
+    instructions: str,
+    formatted_phones: List[str],
+) -> Tuple[str, str]:
+    """Option A: Generates original source Title + Content via active AI provider."""
+    phones_block = "\n".join([f"- {p}" for p in formatted_phones if p.strip()])
+    system_prompt = (
+        "You are an expert multilingual SEO content writer. "
+        "Generate a well-structured, informative article with clear headings, subheadings, and helpful FAQs. "
+        "Output ONLY valid JSON with keys 'title' and 'content' (plain text with clear section headings and blank lines between paragraphs). "
+        "Do not invent fake airline fees or unverified policies."
+    )
+    user_prompt = (
+        f"Topic: {topic}\n"
+        f"Target Keyword(s): {keywords}\n"
+        f"Source Brand: {source_brand}\n"
+        f"Target Country: {country}\n"
+        f"Language: {language}\n"
+        f"Target Word Count: ~{word_count} words\n"
+        f"Formatted Phone Number(s) to include naturally:\n{phones_block}\n"
+        f"Additional Instructions: {instructions or 'None'}\n\n"
+        'Return JSON: {"title": "...", "content": "..."}'
+    )
+    raw = _call_active_ai(system_prompt, user_prompt, max_tokens=max(2500, min(8000, word_count * 3)))
+    try:
+        data = _extract_json_object(raw)
+        return data.get("title", topic).strip(), data.get("content", raw).strip()
+    except Exception:
+        lines = [l for l in raw.splitlines() if l.strip()]
+        title = lines[0].strip("# ").strip() if lines else topic
+        body = "\n\n".join(lines[1:]) if len(lines) > 1 else raw
+        return title, body
+
+
+def parse_brand_txt_file(txt_content: str) -> Dict[str, Tuple[str, str]]:
+    """
+    Parses uploaded TXT file into {brand_key_lower: (title, content)}.
+    Supports multi-brand blocks separated by '===' with BRAND:, TITLE:, CONTENT: headers,
+    as well as single-brand TITLE:/CONTENT: format.
+    """
+    blocks = [b.strip() for b in re.split(r"^={3,}\s*$", txt_content, flags=re.MULTILINE) if b.strip()]
+    results: Dict[str, Tuple[str, str]] = {}
+
+    for block in blocks:
+        brand = ""
+        title = ""
+        content_lines: List[str] = []
+        in_content = False
+
+        for line in block.splitlines():
+            upper = line.strip().upper()
+            if not in_content and upper.startswith("BRAND:"):
+                brand = line.split(":", 1)[1].strip()
+            elif not in_content and upper.startswith("TITLE:"):
+                title = line.split(":", 1)[1].strip()
+            elif not in_content and upper.startswith("CONTENT:"):
+                in_content = True
+                rest = line.split(":", 1)[1].strip()
+                if rest:
+                    content_lines.append(rest)
+            else:
+                if in_content or (title and not upper.startswith("BRAND:")):
+                    in_content = True
+                    content_lines.append(line)
+
+        if not title and content_lines:
+            title = content_lines[0].strip()
+            content_lines = content_lines[1:]
+
+        body = "\n".join(content_lines).strip()
+        key = brand.lower() if brand else "__default__"
+        if title or body:
+            results[key] = (title, body)
+
+    return results
+
+
+def _smart_brand_replace(text: str, source_brand: str, target_brand: str) -> str:
+    """Case-preserving replacement of source_brand with target_brand."""
+    if not source_brand or not target_brand:
+        return text
+    pattern = re.compile(re.escape(source_brand.strip()), re.IGNORECASE)
+    return pattern.sub(target_brand.strip(), text)
+
+
+def generate_brand_option_a(
+    source_title: str,
+    source_content: str,
+    source_brand: str,
+    target_brand: str,
+    use_contextual_ai: bool = False,
+) -> Tuple[str, str]:
+    """
+    Option A – Brand Replacement (Same Structure).
+    Preserves layout, heading hierarchy, and wording largely unchanged while replacing
+    source brand with target brand and updating brand-specific references.
+    """
+    replaced_title = _smart_brand_replace(source_title, source_brand, target_brand)
+    replaced_content = _smart_brand_replace(source_content, source_brand, target_brand)
+
+    if not use_contextual_ai:
+        return replaced_title, replaced_content
+
+    system_prompt = (
+        "You are a careful brand editor. Keep the exact same article structure, headings, and wording. "
+        "ONLY ensure brand references are cleanly updated from the source brand to the target brand and fix any "
+        "awkward brand-specific phrasing if needed. Do NOT rewrite the article or change its layout. "
+        "Return valid JSON: {\"title\": \"...\", \"content\": \"...\"}."
+    )
+    user_prompt = (
+        f"Source Brand: {source_brand}\nTarget Brand: {target_brand}\n\n"
+        f"Title: {replaced_title}\n\nContent:\n{replaced_content}"
+    )
+    raw = _call_active_ai(system_prompt, user_prompt, max_tokens=5000, temperature=0.2)
+    try:
+        data = _extract_json_object(raw)
+        return data.get("title", replaced_title).strip(), data.get("content", replaced_content).strip()
+    except Exception:
+        return replaced_title, replaced_content
+
+
+def generate_brand_option_b(
+    source_title: str,
+    source_content: str,
+    source_brand: str,
+    target_brand: str,
+    title_mode: str,
+    txt_title: str = "",
+    txt_content: str = "",
+    topic: str = "",
+    keywords: str = "",
+    country: str = "United States",
+    language: str = "English",
+) -> Tuple[str, str]:
+    """
+    Option B – Brand Replacement + Mandatory ~30% AI Rewriting.
+    title_mode: 'Use Default Title' | 'Upload Title + Content (TXT)' | 'Generate Title Through AI'
+    """
+    reference_content = txt_content.strip() if (title_mode == "Upload Title + Content (TXT)" and txt_content.strip()) else source_content
+    default_adjusted_title = _smart_brand_replace(source_title, source_brand, target_brand)
+
+    if title_mode == "Upload Title + Content (TXT)" and txt_title.strip():
+        title_instruction = f"Use this exact target title (with minor polish only if needed): '{txt_title.strip()}'"
+        fallback_title = txt_title.strip()
+    elif title_mode == "Generate Title Through AI":
+        title_instruction = (
+            f"Generate a brand-new SEO-optimized title specifically for {target_brand} "
+            f"matching Topic='{topic}', Keywords='{keywords}', Country='{country}', Language='{language}'."
+        )
+        fallback_title = default_adjusted_title
+    else:
+        title_instruction = f"Use Default Title adjusted for {target_brand}: '{default_adjusted_title}'"
+        fallback_title = default_adjusted_title
+
+    system_prompt = (
+        "You are a senior SEO editorial rewriter. Your task is Brand Replacement + ~30% Editorial Content Rewriting.\n"
+        "STRICT RULES:\n"
+        f"1. Replace all references of '{source_brand}' with '{target_brand}'.\n"
+        "2. Genuinely rewrite approximately 30% of the article (selected paragraphs, sentences, FAQs, and headings) "
+        "using fresh phrasing while maintaining the main topic, search intent, useful information, and overall quality.\n"
+        "3. Do NOT invent unverified airline policies, phone numbers, fees, or contact details.\n"
+        f"4. Write in {language} tailored for {country}.\n"
+        "5. Output ONLY valid JSON: {\"title\": \"...\", \"content\": \"...\"}."
+    )
+    user_prompt = (
+        f"Target Brand: {target_brand}\n"
+        f"Title Requirement: {title_instruction}\n\n"
+        f"Reference Content:\n{reference_content}"
+    )
+
+    raw = _call_active_ai(system_prompt, user_prompt, max_tokens=6000, temperature=0.7)
+    try:
+        data = _extract_json_object(raw)
+        final_title = data.get("title", fallback_title).strip() or fallback_title
+        final_content = data.get("content", "").strip()
+        if not final_content:
+            final_content = _smart_brand_replace(reference_content, source_brand, target_brand)
+        return final_title, final_content
+    except Exception:
+        return fallback_title, _smart_brand_replace(reference_content, source_brand, target_brand)

@@ -34,6 +34,27 @@ def init_db():
                 error_message TEXT
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS brand_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                source_brand TEXT,
+                target_brand TEXT,
+                generation_mode TEXT,
+                title_option TEXT,
+                source_title TEXT,
+                source_content TEXT,
+                final_title TEXT,
+                final_content TEXT,
+                approval_status TEXT DEFAULT 'PENDING',
+                account_id INTEGER,
+                site_name TEXT,
+                url_slug TEXT,
+                published_url TEXT,
+                publish_status TEXT DEFAULT 'PENDING',
+                error_details TEXT DEFAULT ''
+            )
+        """)
         conn.commit()
 
 def get_setting(key: str, default: str = "") -> str:
@@ -93,6 +114,68 @@ def get_task_history(limit: int = 50) -> List[Dict[str, Any]]:
         cursor.execute("SELECT * FROM task_history ORDER BY id DESC LIMIT ?", (limit,))
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
+
+def save_brand_version(
+    source_brand: str,
+    target_brand: str,
+    generation_mode: str,
+    title_option: str,
+    source_title: str,
+    source_content: str,
+    final_title: str,
+    final_content: str,
+    approval_status: str = "PENDING",
+) -> int:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO brand_versions (
+                source_brand, target_brand, generation_mode, title_option,
+                source_title, source_content, final_title, final_content, approval_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            source_brand, target_brand, generation_mode, title_option,
+            source_title, source_content, final_title, final_content, approval_status
+        ))
+        conn.commit()
+        return cursor.lastrowid
+
+def update_brand_version(
+    version_id: int,
+    final_title: Optional[str] = None,
+    final_content: Optional[str] = None,
+    approval_status: Optional[str] = None,
+) -> None:
+    fields, values = [], []
+    if final_title is not None:
+        fields.append("final_title = ?")
+        values.append(final_title)
+    if final_content is not None:
+        fields.append("final_content = ?")
+        values.append(final_content)
+    if approval_status is not None:
+        fields.append("approval_status = ?")
+        values.append(approval_status)
+    if not fields:
+        return
+    values.append(version_id)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(f"UPDATE brand_versions SET {', '.join(fields)} WHERE id = ?", values)
+        conn.commit()
+
+def get_brand_versions(limit: int = 100) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM brand_versions ORDER BY id DESC LIMIT ?", (limit,))
+        rows = cursor.fetchall()
+        return [dict(row) for row in rows]
+
+def clear_brand_versions() -> None:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM brand_versions")
+        conn.commit()
 
 # Initialize DB when module loaded
 init_db()
