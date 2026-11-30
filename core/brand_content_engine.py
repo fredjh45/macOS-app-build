@@ -181,6 +181,7 @@ def generate_source_article_via_ai(
     system_prompt = (
         "You are an expert multilingual SEO content writer. "
         "Generate a well-structured, informative article with clear headings, subheadings, and helpful FAQs. "
+        "CRITICAL PHONE NUMBER RULE: You MUST include the exact provided formatted phone number(s) naturally 2 to 3 times inside EVERY single paragraph of the article body. "
         "Output ONLY valid JSON with keys 'title' and 'content' (plain text with clear section headings and blank lines between paragraphs). "
         "Do not invent fake airline fees or unverified policies."
     )
@@ -191,7 +192,7 @@ def generate_source_article_via_ai(
         f"Target Country: {country}\n"
         f"Language: {language}\n"
         f"Target Word Count: ~{word_count} words\n"
-        f"Formatted Phone Number(s) to include naturally:\n{phones_block}\n"
+        f"Formatted Phone Number(s) (MANDATORY: repeat 2 to 3 times in EVERY paragraph):\n{phones_block}\n"
         f"Additional Instructions: {instructions or 'None'}\n\n"
         'Return JSON: {"title": "...", "content": "..."}'
     )
@@ -333,8 +334,9 @@ def generate_brand_option_b(
         "2. Genuinely rewrite approximately 30% of the article (selected paragraphs, sentences, FAQs, and headings) "
         "using fresh phrasing while maintaining the main topic, search intent, useful information, and overall quality.\n"
         "3. Do NOT invent unverified airline policies, phone numbers, fees, or contact details.\n"
-        f"4. Write in {language} tailored for {country}.\n"
-        "5. Output ONLY valid JSON: {\"title\": \"...\", \"content\": \"...\"}."
+        "4. PHONE NUMBER FREQUENCY RULE: Preserve the exact phone number(s) from the reference content and ensure the phone number appears naturally 2 to 3 times in EVERY paragraph.\n"
+        f"5. Write in {language} tailored for {country}.\n"
+        "6. Output ONLY valid JSON: {\"title\": \"...\", \"content\": \"...\"}."
     )
     user_prompt = (
         f"Target Brand: {target_brand}\n"
