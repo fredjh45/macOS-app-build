@@ -345,5 +345,11 @@ def get_publishing_record_by_id(record_id: int) -> Optional[Dict[str, Any]]:
         row = cursor.fetchone()
         return dict(row) if row else None
 
+def clear_publishing_records() -> None:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM publishing_records")
+        conn.commit()
+
 # Initialize DB when module loaded
 init_db()

@@ -4,12 +4,14 @@ Displays all publishing records with Source Content, Target Brand, Title Option,
 Generated Content, Account, Site, URL Slug, Final URL, Date, Status, Error Details, and Retry.
 """
 
+import csv
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QGroupBox, QComboBox, QCheckBox, QProgressBar, QTableWidget,
     QTableWidgetItem, QHeaderView, QMessageBox, QPlainTextEdit,
-    QSplitter, QLineEdit
+    QSplitter, QLineEdit, QFileDialog
 )
 from PySide6.QtCore import Qt
 
@@ -21,6 +23,7 @@ from database.db import (
     get_publishing_records,
     get_publishing_record_by_id,
     update_publishing_record,
+    clear_publishing_records,
 )
 
 
@@ -76,13 +79,24 @@ class DashboardTab(QWidget):
         ctrl_layout.addWidget(self.refresh_btn)
         layout.addWidget(ctrl_box)
 
-        # Progress Row
+        # Progress Row + Export CSV / Clear Data
         prog_row = QHBoxLayout()
         self.status_lbl = QLabel("Approve brand versions in Multi-Brand Studio and enable Google Accounts to publish.")
         self.status_lbl.setStyleSheet("color: #7aa2f7; font-weight: bold; font-size: 12px;")
+
+        self.export_csv_btn = QPushButton("Export CSV")
+        self.export_csv_btn.setStyleSheet("background-color: #2ac3de; color: #15161e; font-weight: bold; padding: 6px 14px; border-radius: 5px;")
+        self.export_csv_btn.clicked.connect(lambda: self.export_csv())
+
+        self.clear_data_btn = QPushButton("Clear Data")
+        self.clear_data_btn.setStyleSheet("background-color: #414868; color: #c0caf5; font-weight: bold; padding: 6px 14px; border-radius: 5px;")
+        self.clear_data_btn.clicked.connect(self._clear_data)
+
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(220)
+        self.progress_bar.setFixedWidth(200)
         prog_row.addWidget(self.status_lbl, 1)
+        prog_row.addWidget(self.export_csv_btn)
+        prog_row.addWidget(self.clear_data_btn)
         prog_row.addWidget(self.progress_bar)
         layout.addLayout(prog_row)
 
@@ -283,3 +297,57 @@ class DashboardTab(QWidget):
         self.status_lbl.setText(msg)
         self.refresh_dashboard()
         QMessageBox.information(self, "Campaign Finished", msg)
+
+    def export_csv(self, output_path: Optional[str] = None) -> Optional[str]:
+        records = [r for r in get_publishing_records(limit=2000) if r.get("publish_status") == "SUCCESS"]
+        if not records:
+            if output_path is None:
+                QMessageBox.information(self, "No Published Data", "No SUCCESS publishing records found to export.")
+            return None
+
+        if output_path is None:
+            default_name = f"published_sites_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+            output_path, _ = QFileDialog.getSaveFileName(self, "Export Published Data to CSV", default_name, "CSV Files (*.csv)")
+            if not output_path:
+                return None
+
+        with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            writer.writerow([
+                "ID", "Target Brand", "Title Option", "Final Title",
+                "Google Account", "Google Site", "URL Slug",
+                "Published URL", "Publish Date", "Status", "Error Details"
+            ])
+            for r in records:
+                writer.writerow([
+                    r.get("id", ""),
+                    r.get("target_brand", ""),
+                    r.get("title_option", ""),
+                    r.get("final_title", ""),
+                    r.get("account_label", ""),
+                    r.get("site_name", ""),
+                    r.get("url_slug", ""),
+                    r.get("published_url", ""),
+                    r.get("publish_date") or r.get("created_at") or "",
+                    r.get("publish_status", ""),
+                    r.get("error_details", ""),
+                ])
+
+        if self.isVisible():
+            QMessageBox.information(self, "Export Complete", f"Exported {len(records)} published record(s) to:\n{output_path}")
+        return output_path
+
+    def _clear_data(self):
+        confirm = QMessageBox.question(
+            self,
+            "Clear Publishing Records",
+            "Are you sure you want to clear all publishing records from the dashboard?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if confirm == QMessageBox.Yes:
+            clear_publishing_records()
+            self.detail_url_edit.clear()
+            self.detail_text.clear()
+            self.log_edit.clear()
+            self.refresh_dashboard()
+            self.status_lbl.setText("Publishing dashboard records cleared.")
