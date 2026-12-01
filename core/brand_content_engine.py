@@ -46,8 +46,14 @@ LANGUAGES = [
 ]
 
 PHONE_FORMAT_OPTIONS = [
-    "No Changes", ":", "'", ".", "_", "-", "~", "*", ";", "|"
+    "No Changes",
+    "Random Simple Special Characters",
+    "Random Multi Special Characters",
+    ":", "'", ".", "_", "-", "~", "*", ";", "|"
 ]
+
+SIMPLE_PHONE_SEPARATORS = ["-", "/", "*", ".", "_", "~", ":", ";", "|", " "]
+MULTI_PHONE_SEPARATORS = ["↣", "➬", "➤", "⟹", "⤷", "▲", "✯", "⁖", "💤", "-↣", "-➤", "-⟹", "~", "*"]
 
 EMOJI_POOL = [
     "📞", "☎️", "📱", "✈️", "🛫", "💬", "✅", "⚡", "🌐", "🔔", "⭐", "🎧", "🕒", "💼"
@@ -107,7 +113,27 @@ def format_phone_number(
             chunks = [rest] if rest else []
 
         parts = ([prefix] if prefix else []) + chunks
-        formatted = separator.join(parts)
+        if separator == "Random Simple Special Characters":
+            sep_choices = [random.choice(SIMPLE_PHONE_SEPARATORS) for _ in range(max(0, len(parts) - 1))]
+            formatted = parts[0] if parts else ""
+            for idx, part in enumerate(parts[1:]):
+                formatted += sep_choices[idx] + part
+        elif separator == "Random Multi Special Characters":
+            # Split digits into smaller groups sometimes (like +55-↣11↣52↣82↣26↣09 or +55 (11) 5282⤷ 2609)
+            style_roll = random.randint(0, 2)
+            if style_roll == 0 and len(rest) >= 8:
+                sym = random.choice(["↣", "➬", "➤", "⟹", "⁖", "✯", "▲"])
+                pairs = [rest[i:i+2] for i in range(0, len(rest), 2)]
+                formatted = (f"{prefix}-" if prefix else "") + sym.join(pairs)
+            elif style_roll == 1 and len(parts) >= 3:
+                sym = random.choice(["⤷ ", "➤", "⟹", "⁖⁖", "💤"])
+                formatted = f"{parts[0]} ({parts[1]}) {parts[2]}{sym}{''.join(parts[3:])}"
+            else:
+                formatted = parts[0] if parts else ""
+                for part in parts[1:]:
+                    formatted += random.choice(MULTI_PHONE_SEPARATORS) + part
+        else:
+            formatted = separator.join(parts)
     else:
         formatted = num
 
@@ -250,29 +276,39 @@ def parse_brand_txt_file(txt_content: str) -> Dict[str, Tuple[str, str]]:
     return results
 
 
-def replace_competitor_phone_numbers(text: str, new_phone: str) -> str:
+def replace_competitor_phone_numbers(
+    text: str,
+    new_phone: str = "",
+    phone_pool: Optional[List[str]] = None,
+    format_fn: Optional[Any] = None,
+) -> str:
     """
     Detects competitor phone numbers in any format (standard, dashes, slashes, stars,
     Unicode arrows/symbols, emojis like +55-➬11➬52➬82➬26💤09, or contiguous +551152822609)
-    and replaces them with new_phone. Normal numbers like '24/7' or '2026' are untouched.
+    and replaces them with new_phone (or rotates across phone_pool / format_fn).
+    Normal numbers like '24/7' or '2026' are untouched.
     """
-    if not text or not new_phone or not new_phone.strip():
+    pool = [p.strip() for p in (phone_pool or []) if p and p.strip()]
+    if not pool and new_phone and new_phone.strip():
+        pool = [new_phone.strip()]
+    if not text or not pool:
         return text
 
-    target = new_phone.strip()
-    # Match digit groups joined by 1-4 non-alphanumeric/symbol/emoji chars (excluding newlines),
-    # or contiguous 10-15 digit numbers starting with '+', plus optional trailing (BR)/(US) tag.
     candidate_re = re.compile(
         r"(?:\+\s*)?(?:\(\s*\d{1,4}\s*\)|\d{1,5})(?:[^\S\r\n]*[^\w\s\r\n]{1,3}[^\S\r\n]*\d{1,6}|[^\S\r\n]+\d{1,6}){1,8}(?:\s*\([A-Z]{2,3}\))?"
         r"|\+\d{9,15}(?:\s*\([A-Z]{2,3}\))?"
     )
+
+    counter = {"idx": 0}
 
     def _repl(match: re.Match) -> str:
         raw = match.group(0)
         digits = re.sub(r"\D", "", raw)
         # Phone numbers have 8 to 15 digits; protects 24/7, years (2026), percentages, etc.
         if 8 <= len(digits) <= 15:
-            return target
+            chosen = pool[counter["idx"] % len(pool)]
+            counter["idx"] += 1
+            return format_fn(chosen) if format_fn else chosen
         return raw
 
     return candidate_re.sub(_repl, text)
@@ -410,12 +446,14 @@ def generate_brand_option_b(
         "You are a senior SEO editorial rewriter. Your task is Brand Replacement + ~30% Editorial Content Rewriting.\n"
         "STRICT RULES:\n"
         f"1. Replace all references of '{source_brand}' with '{target_brand}'.\n"
-        "2. Genuinely rewrite approximately 30% of the article (selected paragraphs, sentences, FAQs, and headings) "
-        "using fresh phrasing while maintaining the main topic, search intent, useful information, and overall quality.\n"
-        "3. Do NOT invent unverified airline policies, phone numbers, fees, or contact details.\n"
-        "4. PHONE NUMBER FREQUENCY RULE: Preserve the exact phone number(s) from the reference content and ensure the phone number appears naturally 2 to 3 times in EVERY paragraph.\n"
-        f"5. Write in {language} tailored for {country}.\n"
-        "6. Output ONLY valid JSON: {\"title\": \"...\", \"content\": \"...\"}."
+        "2. PRESERVE EXACT FORMAT & STRUCTURE: Keep the EXACT same format, layout, section order, heading hierarchy, "
+        "paragraph count, and structure as the Reference Content. Do NOT summarize, reorder, or add/remove sections.\n"
+        "3. Rewrite ONLY approximately 30% of the sentences/phrases within that exact same structure "
+        "using fresh wording while maintaining the main topic, search intent, useful information, and overall quality.\n"
+        "4. Do NOT invent unverified airline policies, phone numbers, fees, or contact details.\n"
+        "5. PHONE NUMBER FREQUENCY RULE: Preserve the exact phone number(s) from the reference content and ensure the phone number appears naturally 2 to 3 times in EVERY paragraph.\n"
+        f"6. Write in {language} tailored for {country}.\n"
+        "7. Output ONLY valid JSON: {\"title\": \"...\", \"content\": \"...\"}."
     )
     user_prompt = (
         f"Target Brand: {target_brand}\n"

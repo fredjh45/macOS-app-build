@@ -253,10 +253,6 @@ class BrandStudioTab(QWidget):
         self.phone_preview_lbl = QLabel("Preview: —")
         self.phone_preview_lbl.setStyleSheet("color: #9ece6a; font-weight: bold;")
 
-        self.replace_phones_btn = QPushButton("Replace Competitor Numbers in Source")
-        self.replace_phones_btn.setStyleSheet("background-color: #e0af68; color: #15161e; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
-        self.replace_phones_btn.clicked.connect(self._replace_competitor_phones_in_source)
-
         p_row2.addWidget(QLabel("Emojis:"))
         p_row2.addWidget(self.emoji_mode_combo)
         p_row2.addWidget(self.emoji1_combo)
@@ -265,7 +261,6 @@ class BrandStudioTab(QWidget):
         p_row2.addWidget(QLabel("Number Format:"))
         p_row2.addWidget(self.phone_format_combo)
         p_row2.addWidget(self.phone_preview_lbl, 1)
-        p_row2.addWidget(self.replace_phones_btn)
         p_layout.addLayout(p_row2)
 
         inst_row = QHBoxLayout()
@@ -329,9 +324,13 @@ class BrandStudioTab(QWidget):
         self.contextual_ai_cb = QCheckBox("Option A: Apply light AI contextual reference adjustment (preserves structure)")
         self.contextual_ai_cb.setChecked(False)
 
+        self.replace_phones_cb = QCheckBox("Replace Competitor Phone Numbers (using Primary & Optional Phone(s))")
+        self.replace_phones_cb.setChecked(False)
+
         right_mb.addWidget(self.gen_opt_a_rad)
         right_mb.addWidget(self.contextual_ai_cb)
         right_mb.addWidget(self.gen_opt_b_rad)
+        right_mb.addWidget(self.replace_phones_cb)
 
         # Title Options (Available for BOTH Option A & Option B)
         self.opt_b_title_row = QWidget()
@@ -439,19 +438,24 @@ class BrandStudioTab(QWidget):
         if checked:
             self.contextual_ai_cb.setEnabled(btn_id == 0)
 
-    def _replace_competitor_phones_in_source(self):
-        phones = self._get_formatted_phones()
-        if not phones:
-            QMessageBox.warning(self, "Missing Phone", "Please enter your Primary Phone Number in Phone Number & Display Design first.")
-            return
-        new_phone = phones[0]
-        cur_title = self.source_title_input.text()
-        cur_content = self.source_content_edit.toPlainText()
-        if cur_title:
-            self.source_title_input.setText(replace_competitor_phone_numbers(cur_title, new_phone))
-        if cur_content:
-            self.source_content_edit.setPlainText(replace_competitor_phone_numbers(cur_content, new_phone))
-        QMessageBox.information(self, "Replaced", f"All detected competitor phone numbers in Source Title & Content have been replaced with:\n{new_phone}")
+    def _get_raw_phone_pool(self) -> List[str]:
+        pool = []
+        primary = self.phone_primary_input.text().strip()
+        if primary:
+            pool.append(primary)
+        extra = self.phone_extra_input.text().strip()
+        if extra:
+            for item in extra.split(","):
+                if item.strip():
+                    pool.append(item.strip())
+        return pool
+
+    def _format_single_phone(self, raw_num: str) -> str:
+        cc = self.phone_code_combo.currentData() or "+1"
+        sep = self.phone_format_combo.currentText()
+        emoji_mode = self.emoji_mode_combo.currentText()
+        chosen = [self.emoji1_combo.currentText(), self.emoji2_combo.currentText(), self.emoji3_combo.currentText()]
+        return format_phone_number(raw_num, cc, sep, emoji_mode, chosen)
 
     def _get_formatted_phones(self) -> List[str]:
         cc = self.phone_code_combo.currentData() or "+1"
@@ -554,11 +558,14 @@ class BrandStudioTab(QWidget):
         mode_name = "Option B" if is_opt_b else "Option A"
         title_opt = self.title_option_combo.currentText()
 
-        # Auto-replace competitor phone numbers if user configured a Primary Phone
-        phones = self._get_formatted_phones()
-        if phones:
-            source_title = replace_competitor_phone_numbers(source_title, phones[0])
-            source_content = replace_competitor_phone_numbers(source_content, phones[0])
+        # Replace competitor phone numbers ONLY if checkbox in Step 2 is checked
+        if self.replace_phones_cb.isChecked():
+            raw_pool = self._get_raw_phone_pool()
+            if not raw_pool:
+                QMessageBox.warning(self, "Missing Phone", "Please enter at least a Primary Phone Number in Step 1 to replace competitor numbers.")
+                return
+            source_title = replace_competitor_phone_numbers(source_title, phone_pool=raw_pool, format_fn=self._format_single_phone)
+            source_content = replace_competitor_phone_numbers(source_content, phone_pool=raw_pool, format_fn=self._format_single_phone)
 
         custom_assigned_titles: Optional[List[str]] = None
         if title_opt == "Only Custom Title (TXT)":
