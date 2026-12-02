@@ -90,6 +90,14 @@ def init_db():
                 error_details TEXT DEFAULT ''
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS saved_prompts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                prompt_name TEXT UNIQUE NOT NULL,
+                prompt_text TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         conn.commit()
 
 def get_setting(key: str, default: str = "") -> str:
@@ -349,6 +357,29 @@ def clear_publishing_records() -> None:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM publishing_records")
+        conn.commit()
+
+def save_custom_prompt(prompt_name: str, prompt_text: str) -> None:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO saved_prompts (prompt_name, prompt_text)
+            VALUES (?, ?)
+            ON CONFLICT(prompt_name) DO UPDATE SET prompt_text = excluded.prompt_text
+        """, (prompt_name.strip(), prompt_text.strip()))
+        conn.commit()
+
+def get_saved_prompts() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM saved_prompts ORDER BY prompt_name COLLATE NOCASE ASC")
+        rows = cursor.fetchall()
+        return [dict(row) for row in rows]
+
+def delete_custom_prompt(prompt_name: str) -> None:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM saved_prompts WHERE prompt_name = ?", (prompt_name.strip(),))
         conn.commit()
 
 # Initialize DB when module loaded

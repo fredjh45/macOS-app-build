@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QPushButton, QGroupBox, QComboBox, QPlainTextEdit,
     QRadioButton, QButtonGroup, QSpinBox, QTableWidget,
     QTableWidgetItem, QHeaderView, QMessageBox, QFileDialog,
-    QScrollArea, QProgressBar, QCheckBox, QSplitter
+    QScrollArea, QProgressBar, QCheckBox, QSplitter, QInputDialog
 )
 from PySide6.QtCore import Qt, QThread, Signal
 
@@ -38,6 +38,9 @@ from database.db import (
     update_brand_version,
     get_brand_versions,
     clear_brand_versions,
+    save_custom_prompt,
+    get_saved_prompts,
+    delete_custom_prompt,
 )
 
 
@@ -132,9 +135,11 @@ class BrandStudioTab(QWidget):
         self.uploaded_txt_map: Dict[str, Tuple[str, str]] = {}
         self.custom_titles_list: List[str] = []
         self.current_version_id: Optional[int] = None
+        self._saved_prompts_map: Dict[str, str] = {}
         self.source_worker: Optional[SourceGenWorker] = None
         self.batch_worker: Optional[MultiBrandBatchWorker] = None
         self._init_ui()
+        self._refresh_saved_prompts()
         self._refresh_review_table()
 
     def _init_ui(self):
@@ -259,11 +264,29 @@ class BrandStudioTab(QWidget):
         p_row2.addWidget(self.phone_preview_lbl, 1)
         p_layout.addLayout(p_row2)
 
+        prompt_bar = QHBoxLayout()
+        prompt_bar.addWidget(QLabel("Saved Prompts:"))
+        self.saved_prompts_combo = QComboBox()
+        self.saved_prompts_combo.currentTextChanged.connect(self._on_saved_prompt_selected)
+        prompt_bar.addWidget(self.saved_prompts_combo, 1)
+
+        self.save_prompt_btn = QPushButton("Save Prompt")
+        self.save_prompt_btn.setStyleSheet("background-color: #9ece6a; color: #15161e; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        self.save_prompt_btn.clicked.connect(self._save_current_prompt)
+        prompt_bar.addWidget(self.save_prompt_btn)
+
+        self.delete_prompt_btn = QPushButton("Delete")
+        self.delete_prompt_btn.setStyleSheet("background-color: #414868; color: #c0caf5; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        self.delete_prompt_btn.clicked.connect(self._delete_selected_prompt)
+        prompt_bar.addWidget(self.delete_prompt_btn)
+        a_layout.addLayout(prompt_bar)
+
         inst_row = QHBoxLayout()
-        self.instructions_input = QLineEdit()
-        self.instructions_input.setPlaceholderText("Additional Writing Instructions (tone, FAQs, structure notes...)")
+        self.instructions_input = QPlainTextEdit()
+        self.instructions_input.setPlaceholderText("Additional Writing Instructions / Custom AI Prompt (tone, FAQs, structure notes...)")
+        self.instructions_input.setFixedHeight(68)
         self.gen_source_btn = QPushButton("Generate Source Content (Active AI)")
-        self.gen_source_btn.setStyleSheet("background-color: #7aa2f7; color: #15161e; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
+        self.gen_source_btn.setStyleSheet("background-color: #7aa2f7; color: #15161e; font-weight: bold; padding: 10px 16px; border-radius: 6px;")
         self.gen_source_btn.clicked.connect(self._generate_source_content)
         inst_row.addWidget(QLabel("Instructions:"))
         inst_row.addWidget(self.instructions_input, 1)
@@ -478,6 +501,55 @@ class BrandStudioTab(QWidget):
         phones = self._get_formatted_phones()
         self.phone_preview_lbl.setText(f"Preview: {phones[0]}" if phones else "Preview: —")
 
+    def _refresh_saved_prompts(self, select_name: Optional[str] = None):
+        prompts = get_saved_prompts()
+        self._saved_prompts_map = {p["prompt_name"]: p["prompt_text"] for p in prompts}
+        self.saved_prompts_combo.blockSignals(True)
+        self.saved_prompts_combo.clear()
+        self.saved_prompts_combo.addItem("-- Select Saved Prompt --", "")
+        for p in prompts:
+            self.saved_prompts_combo.addItem(p["prompt_name"], p["prompt_text"])
+        if select_name:
+            idx = self.saved_prompts_combo.findText(select_name)
+            if idx >= 0:
+                self.saved_prompts_combo.setCurrentIndex(idx)
+        self.saved_prompts_combo.blockSignals(False)
+
+    def _on_saved_prompt_selected(self, name: str):
+        if name in self._saved_prompts_map:
+            self.instructions_input.setPlainText(self._saved_prompts_map[name])
+
+    def _save_current_prompt(self):
+        text = self.instructions_input.toPlainText().strip()
+        if not text:
+            QMessageBox.warning(self, "Empty Instructions", "Please enter AI instructions in the Instructions box before saving.")
+            return
+        cur_sel = self.saved_prompts_combo.currentText()
+        default_name = cur_sel if cur_sel in self._saved_prompts_map else ""
+        name, ok = QInputDialog.getText(
+            self,
+            "Save Custom Prompt",
+            "Enter a name for this prompt (e.g. A, B, C Format, Conversational SEO):",
+            text=default_name,
+        )
+        if ok and name.strip():
+            save_custom_prompt(name.strip(), text)
+            self._refresh_saved_prompts(select_name=name.strip())
+            QMessageBox.information(self, "Prompt Saved", f"Custom prompt '{name.strip()}' saved successfully!")
+
+    def _delete_selected_prompt(self):
+        name = self.saved_prompts_combo.currentText()
+        if name not in self._saved_prompts_map:
+            QMessageBox.warning(self, "No Prompt Selected", "Please select a saved prompt to delete.")
+            return
+        confirm = QMessageBox.question(
+            self, "Delete Prompt", f"Delete saved prompt '{name}'?", QMessageBox.Yes | QMessageBox.No
+        )
+        if confirm == QMessageBox.Yes:
+            delete_custom_prompt(name)
+            self._refresh_saved_prompts()
+            self.instructions_input.clear()
+
     def _generate_source_content(self):
         topic = self.topic_input.text().strip()
         brand = self.source_brand_input.text().strip()
@@ -495,7 +567,7 @@ class BrandStudioTab(QWidget):
             "country": self.country_combo.currentText(),
             "language": self.language_combo.currentText(),
             "word_count": self.word_count_spin.value(),
-            "instructions": self.instructions_input.text().strip(),
+            "instructions": self.instructions_input.toPlainText().strip(),
             "formatted_phones": self._get_formatted_phones(),
         }
         self.source_worker = SourceGenWorker(params, self)

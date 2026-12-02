@@ -189,7 +189,25 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     end = text.rfind("}")
     if start != -1 and end > start:
         text = text[start : end + 1]
-    return json.loads(text)
+    try:
+        return json.loads(text, strict=False)
+    except Exception:
+        # Regex fallback if AI returned unescaped quotes or truncated JSON
+        t_m = re.search(r'"title"\s*:\s*"((?:\\.|[^"\\])*)"', raw_text, re.DOTALL)
+        c_m = re.search(r'"content"\s*:\s*"((?:\\.|[^"\\])*)"', raw_text, re.DOTALL)
+        if not c_m:
+            # Handle truncated content field (missing closing quote/brace)
+            c_m2 = re.search(r'"content"\s*:\s*"(.*)$', raw_text, re.DOTALL)
+            content_val = c_m2.group(1).rstrip('"} \r\n') if c_m2 else ""
+        else:
+            content_val = c_m.group(1)
+        title_val = t_m.group(1) if t_m else ""
+        if title_val or content_val:
+            return {
+                "title": title_val.replace('\\n', '\n').replace('\\"', '"'),
+                "content": content_val.replace('\\n', '\n').replace('\\"', '"'),
+            }
+        raise
 
 
 def generate_source_article_via_ai(
