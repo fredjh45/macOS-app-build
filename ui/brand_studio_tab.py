@@ -181,14 +181,10 @@ class BrandStudioTab(QWidget):
         self.topic_input.setPlaceholderText("Topic (e.g. Airline Customer Support & Reservations Guide)")
         self.keywords_input = QLineEdit()
         self.keywords_input.setPlaceholderText("Target Keyword(s), comma-separated")
-        self.source_brand_input = QLineEdit()
-        self.source_brand_input.setPlaceholderText("Source Brand (e.g. Delta Airlines)")
         row1.addWidget(QLabel("Topic:"))
         row1.addWidget(self.topic_input, 2)
         row1.addWidget(QLabel("Keywords:"))
         row1.addWidget(self.keywords_input, 2)
-        row1.addWidget(QLabel("Source Brand:"))
-        row1.addWidget(self.source_brand_input, 1)
         a_layout.addLayout(row1)
 
         row2 = QHBoxLayout()
@@ -277,11 +273,16 @@ class BrandStudioTab(QWidget):
         src_layout.addWidget(self.opt_a_panel)
         src_layout.addWidget(phone_group)
 
-        # Shared / Option B Source Title & Content Box
+        # Shared / Option B Source Brand + Source Title & Content Box
         src_bar = QHBoxLayout()
+        self.source_brand_input = QLineEdit()
+        self.source_brand_input.setPlaceholderText("Source Brand (optional — auto-detects airlines in content)")
+        self.source_brand_input.setFixedWidth(280)
         self.upload_existing_btn = QPushButton("Upload Existing Ranking Content (.txt)")
         self.upload_existing_btn.clicked.connect(self._upload_existing_content)
-        src_bar.addWidget(QLabel("Source Title & Content (editable / preserved in Option B):"))
+        src_bar.addWidget(QLabel("Source Brand:"))
+        src_bar.addWidget(self.source_brand_input)
+        src_bar.addWidget(QLabel("Source Title & Content:"))
         src_bar.addStretch()
         src_bar.addWidget(self.upload_existing_btn)
         src_layout.addLayout(src_bar)
@@ -551,8 +552,7 @@ class BrandStudioTab(QWidget):
             QMessageBox.warning(self, "Missing Input", "Please provide Source Content and at least one Target Brand.")
             return
         if not source_brand:
-            QMessageBox.warning(self, "Missing Source Brand", "Please enter the Source Brand name to replace.")
-            return
+            source_brand = "Auto-Detected"
 
         is_opt_b = self.gen_opt_b_rad.isChecked()
         mode_name = "Option B" if is_opt_b else "Option A"

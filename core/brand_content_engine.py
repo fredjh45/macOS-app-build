@@ -361,12 +361,118 @@ def assign_custom_titles_to_brands(
     return assigned
 
 
+KNOWN_AIRLINES = [
+    # North & Latin America
+    "Delta Air Lines", "Delta Airlines", "DeltaAirlines",
+    "United Airlines", "UnitedAirlines",
+    "American Airlines", "AmericanAirlines",
+    "Southwest Airlines", "SouthwestAirlines",
+    "JetBlue Airways", "JetBlue",
+    "Alaska Airlines", "AlaskaAirlines",
+    "Spirit Airlines", "Frontier Airlines", "Hawaiian Airlines", "Allegiant Air", "Sun Country Airlines",
+    "Air Canada", "WestJet", "Porter Airlines", "Air Transat",
+    "Aeromexico", "Volaris", "Viva Aerobus", "VivaAerobus",
+    "LATAM Airlines", "LATAM", "Avianca", "Copa Airlines", "GOL Linhas Aéreas", "GOL Airlines",
+    "Azul Brazilian Airlines", "Azul Airlines", "Aerolineas Argentinas", "Aerolíneas Argentinas",
+    "Sky Airline", "JetSMART", "Wingo",
+    # Europe
+    "British Airways", "Lufthansa", "Air France", "KLM Royal Dutch Airlines", "KLM",
+    "Iberia", "Air Europa", "Vueling", "Ryanair", "EasyJet", "Wizz Air",
+    "Swiss International Air Lines", "SWISS", "Austrian Airlines", "Brussels Airlines",
+    "TAP Air Portugal", "TAP Portugal", "Finnair", "SAS Scandinavian Airlines", "Norwegian Air",
+    "Aer Lingus", "ITA Airways", "Alitalia", "Virgin Atlantic", "LOT Polish Airlines",
+    "Aegean Airlines", "Icelandair", "Condor", "Eurowings", "Transavia",
+    # Middle East & Africa
+    "Emirates", "Qatar Airways", "Etihad Airways", "Turkish Airlines", "Pegasus Airlines",
+    "Saudia", "Saudi Arabian Airlines", "Flynas", "Flydubai", "Air Arabia",
+    "Oman Air", "Gulf Air", "Kuwait Airways", "Royal Jordanian", "Middle East Airlines",
+    "El Al", "EgyptAir", "Ethiopian Airlines", "Kenya Airways", "South African Airways",
+    "Royal Air Maroc", "Air Algerie", "Tunisair",
+    # Asia-Pacific & India & China
+    "Air India", "AirIndia", "Air India Express", "IndiGo", "Vistara", "SpiceJet", "Akasa Air", "Go First",
+    "Air China", "AirChina", "China Eastern Airlines", "China Eastern", "China Southern Airlines", "China Southern",
+    "Hainan Airlines", "XiamenAir", "Shenzhen Airlines", "Sichuan Airlines", "Spring Airlines",
+    "Cathay Pacific", "Singapore Airlines", "Scoot", "Malaysia Airlines", "AirAsia",
+    "Thai Airways", "Vietnam Airlines", "VietJet Air", "Philippine Airlines", "Cebu Pacific",
+    "Garuda Indonesia", "Korean Air", "Asiana Airlines", "All Nippon Airways", "ANA",
+    "Japan Airlines", "JAL", "EVA Air", "China Airlines", "Starlux Airlines",
+    "Qantas", "Jetstar", "Virgin Australia", "Air New Zealand", "Fiji Airways",
+    "Pakistan International Airlines", "PIA", "SriLankan Airlines", "Biman Bangladesh Airlines",
+]
+
+
+def detect_airlines_in_text(text: str, explicit_source_brand: str = "", target_brand: str = "") -> List[str]:
+    """
+    Detects any airline/brand names present in text, combining:
+    1) Explicit source_brand (and no-space variant)
+    2) Built-in global KNOWN_AIRLINES list
+    3) Dynamic regex pattern for any '<Name> Airlines/Airways' or 'Air <Name>'
+    Returns unique matches sorted longest-first, excluding target_brand.
+    """
+    if not text:
+        return [explicit_source_brand.strip()] if explicit_source_brand and explicit_source_brand.strip() else []
+
+    target_lower = (target_brand or "").strip().lower()
+    found: Dict[str, str] = {}
+
+    def _add(cand: str):
+        c = cand.strip()
+        if not c or len(c) < 3:
+            return
+        cl = c.lower()
+        if target_lower and (cl == target_lower or cl in target_lower):
+            return
+        if cl not in found:
+            found[cl] = c
+
+    if explicit_source_brand and explicit_source_brand.strip():
+        sb = explicit_source_brand.strip()
+        _add(sb)
+        no_space = re.sub(r"\s+", "", sb)
+        if no_space.lower() != sb.lower():
+            _add(no_space)
+
+    for airline in KNOWN_AIRLINES:
+        if re.search(rf"(?<!\w){re.escape(airline)}(?!\w)", text, re.IGNORECASE):
+            _add(airline)
+
+    # Dynamic pattern for any custom airline names not in KNOWN_AIRLINES
+    dyn_patterns = [
+        r"\b[A-Z][a-zA-Z]{1,20}(?:\s+[A-Z][a-zA-Z]{1,20}){0,2}\s+(?:Airlines|Air\s+Lines|Airways)\b",
+        r"\bAir\s+[A-Z][a-zA-Z]{2,20}\b",
+    ]
+    for pat in dyn_patterns:
+        for m in re.finditer(pat, text):
+            _add(m.group(0))
+
+    return sorted(found.values(), key=len, reverse=True)
+
+
 def _smart_brand_replace(text: str, source_brand: str, target_brand: str) -> str:
-    """Case-preserving replacement of source_brand with target_brand."""
-    if not source_brand or not target_brand:
+    """
+    Replaces explicit source_brand AND any auto-detected airline names in text with target_brand
+    using longest-match-first word-boundary matching, preventing double suffixes.
+    """
+    if not text or not target_brand or not target_brand.strip():
         return text
-    pattern = re.compile(re.escape(source_brand.strip()), re.IGNORECASE)
-    return pattern.sub(target_brand.strip(), text)
+
+    tb = target_brand.strip()
+    candidates = detect_airlines_in_text(text, explicit_source_brand=source_brand, target_brand=tb)
+    if not candidates:
+        return text
+
+    pattern = re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(c) for c in candidates) + r")(?:\s+(?:Airlines|Air\s+Lines|Airways))?(?!\w)",
+        re.IGNORECASE,
+    )
+    replaced = pattern.sub(tb, text)
+
+    # Guard against accidental duplicate suffix if target_brand already ends with Airlines/Airways
+    for suffix in ("Airlines", "Air Lines", "Airways"):
+        if tb.lower().endswith(suffix.lower()):
+            dup_re = re.compile(rf"{re.escape(tb)}\s+{re.escape(suffix)}\b", re.IGNORECASE)
+            replaced = dup_re.sub(tb, replaced)
+    return replaced
 
 
 def generate_brand_option_a(
@@ -442,10 +548,13 @@ def generate_brand_option_b(
         title_instruction = f"Use Default Title adjusted for {target_brand}: '{default_adjusted_title}'"
         fallback_title = default_adjusted_title
 
+    detected_sources = detect_airlines_in_text(reference_content, explicit_source_brand=source_brand, target_brand=target_brand)
+    sources_str = ", ".join(detected_sources) if detected_sources else (source_brand or "any source airline")
+
     system_prompt = (
         "You are a senior SEO editorial rewriter. Your task is Brand Replacement + ~30% Editorial Content Rewriting.\n"
         "STRICT RULES:\n"
-        f"1. Replace all references of '{source_brand}' with '{target_brand}'.\n"
+        f"1. Replace ALL occurrences of '{sources_str}' AND any other source airline/brand name in the text with '{target_brand}'. Zero old airline names may remain.\n"
         "2. PRESERVE EXACT FORMAT & STRUCTURE: Keep the EXACT same format, layout, section order, heading hierarchy, "
         "paragraph count, and structure as the Reference Content. Do NOT summarize, reorder, or add/remove sections.\n"
         "3. Rewrite ONLY approximately 30% of the sentences/phrases within that exact same structure "
@@ -468,6 +577,9 @@ def generate_brand_option_b(
         final_content = data.get("content", "").strip()
         if not final_content:
             final_content = _smart_brand_replace(reference_content, source_brand, target_brand)
+        else:
+            # Safety pass: ensure zero leftover detected source airlines remain
+            final_content = _smart_brand_replace(final_content, source_brand, target_brand)
         return final_title, final_content
     except Exception:
         return fallback_title, _smart_brand_replace(reference_content, source_brand, target_brand)
