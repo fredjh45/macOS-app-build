@@ -5,7 +5,7 @@ Presented when no valid license is detected. Shows machine HWID with copy button
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QMessageBox, QFrame, QApplication
+    QPushButton, QMessageBox, QFrame, QApplication, QProgressBar
 )
 from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtGui import QFont, QIcon, QClipboard
@@ -67,8 +67,9 @@ class ActivationDialog(QDialog):
             }
         """)
 
-        self.hwid = LicenseGuard.get_hwid()
+        self.hwid = ""
         self._init_ui()
+        self._load_hwid_async()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -125,11 +126,18 @@ class ActivationDialog(QDialog):
         self.key_input.textChanged.connect(self._format_key_input)
         layout.addWidget(self.key_input)
 
-        # Status Label
+        # Status Label & Progress Bar
         self.status_label = QLabel("")
         self.status_label.setAlignment(Qt.AlignCenter)
         self.status_label.setStyleSheet("font-size: 12px; font-weight: bold;")
         layout.addWidget(self.status_label)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFixedHeight(6)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setVisible(False)
+        layout.addWidget(self.progress_bar)
 
         layout.addStretch()
 
@@ -147,7 +155,19 @@ class ActivationDialog(QDialog):
         btn_row.addWidget(self.activate_btn)
         layout.addLayout(btn_row)
 
+    def _load_hwid_async(self):
+        self.hwid_input.setText("Detecting Hardware ID...")
+        self.hwid_loader = HWIDLoaderWorker(self)
+        self.hwid_loader.loaded.connect(self._on_hwid_loaded)
+        self.hwid_loader.start()
+
+    def _on_hwid_loaded(self, hwid: str):
+        self.hwid = hwid
+        self.hwid_input.setText(hwid)
+
     def _copy_hwid(self):
+        if not self.hwid:
+            return
         clipboard = QApplication.clipboard()
         clipboard.setText(self.hwid)
         self.status_label.setStyleSheet("color: #9ece6a;")
@@ -171,6 +191,7 @@ class ActivationDialog(QDialog):
         self.activate_btn.setEnabled(False)
         self.activate_btn.setText("Validating...")
         self.key_input.setEnabled(False)
+        self.progress_bar.setVisible(True)
         self.status_label.setStyleSheet("color: #7aa2f7;")
         self.status_label.setText("Validating license with server...")
 
@@ -179,16 +200,27 @@ class ActivationDialog(QDialog):
         self.worker.start()
 
     def _on_activation_finished(self, success: bool, msg: str):
+        self.progress_bar.setVisible(False)
         self.key_input.setEnabled(True)
         self.activate_btn.setText("Activate License")
         if success:
             self.status_label.setStyleSheet("color: #9ece6a; font-size: 13px;")
             self.status_label.setText("✓ " + msg)
-            QTimer.singleShot(1000, self.accept)
+            QTimer.singleShot(800, self.accept)
         else:
             self.status_label.setStyleSheet("color: #f7768e;")
             self.status_label.setText("✗ " + msg)
             self.activate_btn.setEnabled(True)
+
+
+class HWIDLoaderWorker(QThread):
+    loaded = Signal(str)
+
+    def run(self):
+        try:
+            self.loaded.emit(LicenseGuard.get_hwid())
+        except Exception:
+            self.loaded.emit("HWID-ERROR-RETRY")
 
 
 class ActivationWorker(QThread):
@@ -199,6 +231,9 @@ class ActivationWorker(QThread):
         self.key = key
 
     def run(self):
-        success, msg = LicenseGuard.activate(self.key)
-        self.finished.emit(success, msg)
+        try:
+            success, msg = LicenseGuard.activate(self.key)
+            self.finished.emit(success, msg)
+        except Exception as e:
+            self.finished.emit(False, f"Activation error: {e}")
 

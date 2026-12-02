@@ -22,17 +22,35 @@ def get_base_dir() -> str:
     cur_dir = os.path.dirname(os.path.abspath(__file__))
     return os.path.dirname(cur_dir)
 
+def _is_dir_writable(path: str) -> bool:
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, ".write_test.tmp")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        return True
+    except Exception:
+        return False
+
+
 def get_app_data_dir() -> str:
     """
     Returns writable directory for dynamic database, chrome profile, and license.
     On macOS: uses ~/Library/Application Support/GoogleSitesPoster
-    On Windows: uses base directory alongside .exe
+    On Windows: uses base directory if writable (portable), otherwise %LOCALAPPDATA%\\GoogleSitesPoster (installer).
     """
     if sys.platform == "darwin":
         path = os.path.expanduser("~/Library/Application Support/GoogleSitesPoster")
         os.makedirs(path, exist_ok=True)
         return path
-    return get_base_dir()
+    base = get_base_dir()
+    if getattr(sys, "frozen", False) and not _is_dir_writable(base):
+        local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        path = os.path.join(local_app, "GoogleSitesPoster")
+        os.makedirs(path, exist_ok=True)
+        return path
+    return base
 
 def get_images_dir() -> str:
     local_images = os.path.join(get_base_dir(), "images")

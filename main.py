@@ -46,8 +46,8 @@ def main():
     app.setApplicationName("Google Sites Automated Poster")
     app.setOrganizationName("AutoPoster")
 
-    # 1. License Check: If already activated on this machine, launch directly!
-    is_valid, msg = LicenseGuard.check_local_activation()
+    # 1. License Check: Fast local check + background online verification (zero startup lag!)
+    is_valid, msg = LicenseGuard.check_local_activation(async_online=True)
     if not is_valid:
         # Prompt user with Activation Dialog (Displays HWID and input for License Key)
         dialog = ActivationDialog()

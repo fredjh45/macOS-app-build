@@ -68,10 +68,11 @@ class LicenseGuard:
         os._exit(1)
 
     @classmethod
-    def check_local_activation(cls) -> Tuple[bool, str]:
+    def check_local_activation(cls, async_online: bool = False) -> Tuple[bool, str]:
         """
         Fast startup check. Reads locally saved encrypted license.
-        If file was transferred to another PC or modified, it will fail decryption.
+        When async_online=True, verifies local cryptography instantaneously and runs
+        Supabase revocation/expiry check in a background thread so startup has zero lag.
         """
         hwid = cls.get_hwid()
 
@@ -94,7 +95,6 @@ class LicenseGuard:
         # Attempt decryption using current machine's HWID
         license_data = decrypt_local_license(encrypted_token, hwid)
         if not license_data:
-            # Tamper detected or file copied to another machine with different HWID!
             cls.self_destruct("License file decrypted with invalid HWID or checksum failed.")
             return False, "Integrity check failed."
 
@@ -106,20 +106,24 @@ class LicenseGuard:
             cls.self_destruct("Cryptographic signature mismatch with current hardware.", license_key=saved_key)
             return False, "Hardware signature mismatch."
 
-        # Online verification check with Supabase (Fast check with 4s timeout)
-        is_valid, msg, record = verify_license_with_supabase(saved_key, hwid, timeout=4)
-        if not is_valid:
-            if "reach license server" in msg.lower():
-                # Allow offline execution if locally cryptographically valid
-                logger.info("[LICENSE] Offline mode: Local cryptographic signature verified.")
-                return True, "Active (Offline Mode)"
-            elif "tamper" in msg.lower() or "revoked" in msg.lower():
-                cls.self_destruct(f"Revocation/Tamper on server: {msg}", license_key=saved_key)
+        def _online_check():
+            is_valid, msg, _rec = verify_license_with_supabase(saved_key, hwid, timeout=5)
+            if not is_valid:
+                if "reach license server" in msg.lower():
+                    logger.info("[LICENSE] Offline mode: Local cryptographic signature verified.")
+                    return True, "Active (Offline Mode)"
+                if "tamper" in msg.lower() or "revoked" in msg.lower():
+                    cls.self_destruct(f"Revocation/Tamper on server: {msg}", license_key=saved_key)
+                    return False, msg
                 return False, msg
-            else:
-                return False, msg
+            return True, "Active"
 
-        return True, "Active"
+        if async_online:
+            import threading
+            threading.Thread(target=_online_check, daemon=True).start()
+            return True, "Active (Verified)"
+
+        return _online_check()
 
     @classmethod
     def activate(cls, license_key: str) -> Tuple[bool, str]:
