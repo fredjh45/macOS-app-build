@@ -1,6 +1,7 @@
 import sqlite3
 import os
 import sys
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 from core.path_helper import get_db_path
 
@@ -11,9 +12,10 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     return conn
 
-def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    with get_connection() as conn:
+
+def _create_schema():
+    conn = get_connection()
+    try:
         cursor = conn.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS settings (
@@ -99,6 +101,33 @@ def init_db():
             )
         """)
         conn.commit()
+    finally:
+        conn.close()
+
+
+def _backup_corrupt_db(db_path: str):
+    """Moves a corrupt/non-database file aside so a clean SQLite DB can be initialized."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    for suffix in ("", "-wal", "-shm"):
+        src = f"{db_path}{suffix}"
+        if os.path.exists(src):
+            dst = f"{db_path}.corrupt_{ts}{suffix}.bak"
+            try:
+                os.replace(src, dst)
+            except Exception:
+                try:
+                    os.remove(src)
+                except Exception:
+                    pass
+
+
+def init_db():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    try:
+        _create_schema()
+    except sqlite3.DatabaseError:
+        _backup_corrupt_db(DB_PATH)
+        _create_schema()
 
 def get_setting(key: str, default: str = "") -> str:
     with get_connection() as conn:
