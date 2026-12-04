@@ -173,11 +173,59 @@ def _call_active_ai(system_prompt: str, user_prompt: str, max_tokens: int = 4000
     resp = requests.post(endpoint, headers=headers, json=payload, timeout=90)
     if resp.status_code != 200:
         raise RuntimeError(f"{provider} API error ({resp.status_code}): {resp.text[:300]}")
-    return resp.json()["choices"][0]["message"]["content"].strip()
+    raw_content = resp.json()["choices"][0]["message"]["content"].strip()
+    # Strip any <think>...</think> reasoning blocks emitted by reasoning models
+    raw_content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL | re.IGNORECASE).strip()
+    return raw_content
+
+
+def sanitize_ai_plain_text(text: str, is_title: bool = False) -> str:
+    """Strips code fences, template/assignment syntax like '{title} =', and JSON wrappers."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+
+    # Remove <think>...</think> and fenced code wrappers
+    cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE).strip()
+    cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    cleaned = cleaned.strip()
+
+    # Strip leading variable/template assignments like "{title} =", "title =", "{content} =", "Title:"
+    cleaned = re.sub(
+        r'^\s*(?:\{\s*(?:title|content|article|body)\s*\}|(?:title|content|article|body))\s*[:=]\s*',
+        '',
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # Strip wrapping quotes if the whole string was quoted
+    if len(cleaned) >= 2 and ((cleaned[0] == '"' and cleaned[-1] == '"') or (cleaned[0] == "'" and cleaned[-1] == "'")):
+        cleaned = cleaned[1:-1].strip()
+
+    # Remove any stray "{title}" / "{content}" lines inside body
+    if not is_title:
+        lines = []
+        for ln in cleaned.splitlines():
+            ln_clean = re.sub(
+                r'^\s*(?:\{\s*(?:title|content|article|body)\s*\}|(?:title|content|article|body))\s*[:=]\s*',
+                '',
+                ln,
+                flags=re.IGNORECASE,
+            )
+            # Skip standalone fence markers
+            if ln_clean.strip().startswith("```"):
+                continue
+            lines.append(ln_clean)
+        cleaned = "\n".join(lines).strip()
+    else:
+        cleaned = re.sub(r"[\r\n]+", " ", cleaned).strip()
+
+    return cleaned
 
 
 def _extract_json_object(raw_text: str) -> Dict[str, Any]:
-    text = raw_text.strip()
+    text = re.sub(r"<think>.*?</think>", "", (raw_text or ""), flags=re.DOTALL | re.IGNORECASE).strip()
     if text.startswith("```json"):
         text = text[7:]
     elif text.startswith("```"):
@@ -185,29 +233,63 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     if text.endswith("```"):
         text = text[:-3]
     text = text.strip()
+
+    json_candidate = text
     start = text.find("{")
     end = text.rfind("}")
     if start != -1 and end > start:
-        text = text[start : end + 1]
+        json_candidate = text[start : end + 1]
     try:
-        return json.loads(text, strict=False)
-    except Exception:
-        # Regex fallback if AI returned unescaped quotes or truncated JSON
-        t_m = re.search(r'"title"\s*:\s*"((?:\\.|[^"\\])*)"', raw_text, re.DOTALL)
-        c_m = re.search(r'"content"\s*:\s*"((?:\\.|[^"\\])*)"', raw_text, re.DOTALL)
-        if not c_m:
-            # Handle truncated content field (missing closing quote/brace)
-            c_m2 = re.search(r'"content"\s*:\s*"(.*)$', raw_text, re.DOTALL)
-            content_val = c_m2.group(1).rstrip('"} \r\n') if c_m2 else ""
-        else:
-            content_val = c_m.group(1)
-        title_val = t_m.group(1) if t_m else ""
-        if title_val or content_val:
+        parsed = json.loads(json_candidate, strict=False)
+        if isinstance(parsed, dict) and ("title" in parsed or "content" in parsed):
             return {
-                "title": title_val.replace('\\n', '\n').replace('\\"', '"'),
-                "content": content_val.replace('\\n', '\n').replace('\\"', '"'),
+                "title": sanitize_ai_plain_text(str(parsed.get("title", "")), is_title=True),
+                "content": sanitize_ai_plain_text(str(parsed.get("content", "")), is_title=False),
             }
-        raise
+    except Exception:
+        pass
+
+    # Regex fallback for JSON-like output
+    t_m = re.search(r'"title"\s*:\s*"((?:\\.|[^"\\])*)"', text, re.DOTALL)
+    c_m = re.search(r'"content"\s*:\s*"((?:\\.|[^"\\])*)"', text, re.DOTALL)
+    if not c_m:
+        c_m2 = re.search(r'"content"\s*:\s*"(.*)$', text, re.DOTALL)
+        content_val = c_m2.group(1).rstrip('"} \r\n') if c_m2 else ""
+    else:
+        content_val = c_m.group(1)
+    title_val = t_m.group(1) if t_m else ""
+    if title_val or content_val:
+        return {
+            "title": sanitize_ai_plain_text(title_val.replace('\\n', '\n').replace('\\"', '"'), is_title=True),
+            "content": sanitize_ai_plain_text(content_val.replace('\\n', '\n').replace('\\"', '"'), is_title=False),
+        }
+
+    # Non-JSON assignment/heading fallback (e.g. "{title} = ...\n{content} = ..." or "Title: ...\nContent: ...")
+    assign_t = re.search(
+        r'(?:^|\n)\s*(?:\{\s*title\s*\}|title)\s*[:=]\s*(.+)',
+        text,
+        flags=re.IGNORECASE,
+    )
+    assign_c = re.search(
+        r'(?:^|\n)\s*(?:\{\s*(?:content|body|article)\s*\}|content|body|article)\s*[:=]\s*([\s\S]+)$',
+        text,
+        flags=re.IGNORECASE,
+    )
+    if assign_t or assign_c:
+        t_clean = sanitize_ai_plain_text(assign_t.group(1), is_title=True) if assign_t else ""
+        c_clean = sanitize_ai_plain_text(assign_c.group(1), is_title=False) if assign_c else ""
+        if c_clean or t_clean:
+            return {"title": t_clean, "content": c_clean}
+
+    # Plain-text fallback: first non-empty line as title, remaining as content
+    non_empty = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("```")]
+    if len(non_empty) >= 2:
+        return {
+            "title": sanitize_ai_plain_text(non_empty[0].lstrip("# ").strip(), is_title=True),
+            "content": sanitize_ai_plain_text("\n\n".join(non_empty[1:]), is_title=False),
+        }
+
+    raise ValueError("Could not parse structured title/content from AI response.")
 
 
 def generate_source_article_via_ai(

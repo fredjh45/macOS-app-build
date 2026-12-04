@@ -7,9 +7,10 @@ Enforces the rule: NO phone numbers or WhatsApp links in content body.
 
 import json
 import logging
+import re
 import requests
-from typing import Dict, Any, Optional
-from database.db import get_setting
+from typing import Dict, Any, List, Optional
+from database.db import get_setting, save_settings
 from core.structures import PostStructure, get_structure_by_id
 
 logger = logging.getLogger(__name__)
@@ -17,12 +18,87 @@ logger = logging.getLogger(__name__)
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 GROK_ENDPOINT = "https://api.x.ai/v1/chat/completions"
 VENICE_ENDPOINT = "https://api.venice.ai/api/v1/chat/completions"
+VENICE_MODELS_ENDPOINT = "https://api.venice.ai/api/v1/models?type=text"
 
 VENICE_MODELS = [
     "deepseek-v4-1-flash-1017-uncensored",
     "e2ee-deepseek-v4-1-flash-1017-abliterated",
     "deepseek-v4-1-flash-uncensored",
 ]
+
+
+def get_cached_venice_models() -> List[str]:
+    """Returns cached Venice AI models merged with built-in defaults."""
+    raw = get_setting("venice_models_cache", "")
+    cached: List[str] = []
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                cached = [str(m).strip() for m in parsed if str(m).strip()]
+        except Exception:
+            cached = []
+
+    seen = set()
+    merged: List[str] = []
+    for m in list(VENICE_MODELS) + cached:
+        if m and m not in seen:
+            seen.add(m)
+            merged.append(m)
+    return merged
+
+
+def fetch_venice_models(api_key: Optional[str] = None, timeout: int = 12) -> List[str]:
+    """Fetches all live text models from Venice AI and caches them in SQLite."""
+    key = (api_key if api_key is not None else get_setting("venice_api_key", "")).strip()
+    headers: Dict[str, str] = {"Accept": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+
+    try:
+        resp = requests.get(VENICE_MODELS_ENDPOINT, headers=headers, timeout=timeout)
+        if resp.status_code != 200:
+            logger.warning(f"Venice models fetch returned {resp.status_code}: {resp.text[:200]}")
+            return get_cached_venice_models()
+
+        data = resp.json().get("data", [])
+        live_ids = sorted({str(m.get("id", "")).strip() for m in data if isinstance(m, dict) and m.get("id")})
+        if not live_ids:
+            return get_cached_venice_models()
+
+        # Keep known defaults at the top if available, followed by all remaining live models
+        seen = set()
+        ordered: List[str] = []
+        for m in VENICE_MODELS:
+            if m in live_ids and m not in seen:
+                seen.add(m)
+                ordered.append(m)
+        for m in live_ids:
+            if m not in seen:
+                seen.add(m)
+                ordered.append(m)
+
+        try:
+            save_settings({"venice_models_cache": json.dumps(ordered)})
+        except Exception:
+            pass
+        return ordered
+    except Exception as e:
+        logger.warning(f"Failed to fetch Venice AI models live: {e}")
+        return get_cached_venice_models()
+
+
+def strip_reasoning_and_code_fences(raw_text: str) -> str:
+    """Removes <think> reasoning blocks and markdown code fences from AI output."""
+    text = (raw_text or "").strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
 
 
 def get_ai_provider_config(
@@ -119,15 +195,12 @@ def generate_ai_content(
         response = requests.post(endpoint, headers=headers, json=payload, timeout=60)
         if response.status_code == 200:
             result = response.json()
-            content_text = result["choices"][0]["message"]["content"].strip()
-            # Clean possible markdown wrapping
-            if content_text.startswith("```json"):
-                content_text = content_text[7:]
-            if content_text.startswith("```"):
-                content_text = content_text[3:]
-            if content_text.endswith("```"):
-                content_text = content_text[:-3]
-            content_json = json.loads(content_text.strip())
+            content_text = strip_reasoning_and_code_fences(result["choices"][0]["message"]["content"])
+            start = content_text.find("{")
+            end = content_text.rfind("}")
+            if start != -1 and end > start:
+                content_text = content_text[start : end + 1]
+            content_json = json.loads(content_text.strip(), strict=False)
             from core.sites_engine import enforce_title_60_70
             if isinstance(content_json, dict):
                 if "page_title" in content_json:

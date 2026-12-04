@@ -7,18 +7,38 @@ import requests
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QGroupBox, QComboBox, QMessageBox,
-    QApplication, QStyle, QScrollArea
+    QApplication, QStyle, QScrollArea, QCompleter
 )
 from PySide6.QtCore import Qt, QThread, Signal
 
 from database.db import get_setting, save_settings
-from core.ai_generator import VENICE_MODELS, get_ai_provider_config
+from core.ai_generator import (
+    VENICE_MODELS,
+    fetch_venice_models,
+    get_ai_provider_config,
+    get_cached_venice_models,
+)
+
+
+class VeniceModelsWorker(QThread):
+    models_loaded = Signal(list)
+
+    def __init__(self, api_key: str = "", parent=None):
+        super().__init__(parent)
+        self.api_key = api_key
+
+    def run(self):
+        models = fetch_venice_models(api_key=self.api_key)
+        self.models_loaded.emit(models)
+
 
 class SettingsTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._venice_worker = None
         self._init_ui()
         self.load_settings()
+        self.refresh_venice_models(silent=True)
 
     def _init_ui(self):
         style = QApplication.style()
@@ -156,10 +176,31 @@ class SettingsTab(QWidget):
         self.venice_key_input.setPlaceholderText("VENICE_INFERENCE_KEY_...")
         ai_layout.addWidget(self.venice_key_input)
 
-        ai_layout.addWidget(QLabel("Venice AI Model (User Selection):"))
+        ai_layout.addWidget(QLabel("Venice AI Model (Searchable / Live Fetch):"))
+        venice_row = QHBoxLayout()
+        venice_row.setSpacing(8)
         self.venice_model_combo = QComboBox()
-        self.venice_model_combo.addItems(VENICE_MODELS)
-        ai_layout.addWidget(self.venice_model_combo)
+        self.venice_model_combo.setEditable(True)
+        self.venice_model_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.venice_model_combo.addItems(get_cached_venice_models())
+        completer = QCompleter(self.venice_model_combo.model(), self.venice_model_combo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.venice_model_combo.setCompleter(completer)
+        venice_row.addWidget(self.venice_model_combo, 1)
+
+        self.refresh_venice_btn = QPushButton("Refresh Models")
+        self.refresh_venice_btn.setMinimumWidth(125)
+        self.refresh_venice_btn.setStyleSheet(
+            "background-color: #2ac3de; color: #15161e; font-weight: bold; font-size: 12px; padding: 7px 12px; border-radius: 5px;"
+        )
+        self.refresh_venice_btn.clicked.connect(lambda: self.refresh_venice_models(silent=False))
+        venice_row.addWidget(self.refresh_venice_btn, 0)
+        ai_layout.addLayout(venice_row)
+
+        self.venice_models_status_lbl = QLabel(f"{self.venice_model_combo.count()} models ready")
+        self.venice_models_status_lbl.setStyleSheet("color: #7aa2f7; font-size: 11px;")
+        ai_layout.addWidget(self.venice_models_status_lbl)
 
         ai_help = QLabel(
             "Configure your preferred AI provider to automatically generate unique, SEO-optimized "
@@ -223,9 +264,46 @@ class SettingsTab(QWidget):
         self.venice_key_input.setText(get_setting("venice_api_key", ""))
 
         venice_model = get_setting("venice_model", VENICE_MODELS[0])
-        m_idx = self.venice_model_combo.findText(venice_model, Qt.MatchFlag.MatchFixedString)
+        self._set_venice_model_selection(venice_model)
+
+    def _set_venice_model_selection(self, model_name: str):
+        target = (model_name or VENICE_MODELS[0]).strip()
+        m_idx = self.venice_model_combo.findText(target, Qt.MatchFlag.MatchFixedString)
         if m_idx >= 0:
             self.venice_model_combo.setCurrentIndex(m_idx)
+        elif target:
+            self.venice_model_combo.insertItem(0, target)
+            self.venice_model_combo.setCurrentIndex(0)
+
+    def refresh_venice_models(self, silent: bool = False):
+        if self._venice_worker and self._venice_worker.isRunning():
+            return
+        self.refresh_venice_btn.setEnabled(False)
+        self.refresh_venice_btn.setText("Fetching...")
+        if not silent:
+            self.venice_models_status_lbl.setText("Fetching live Venice AI models...")
+        api_key = self.venice_key_input.text().strip()
+        self._venice_worker = VeniceModelsWorker(api_key=api_key, parent=self)
+        self._venice_worker.models_loaded.connect(lambda models: self._on_venice_models_loaded(models, silent))
+        self._venice_worker.start()
+
+    def _on_venice_models_loaded(self, models: list, silent: bool):
+        current_sel = self.venice_model_combo.currentText().strip() or get_setting("venice_model", VENICE_MODELS[0])
+        self.venice_model_combo.blockSignals(True)
+        self.venice_model_combo.clear()
+        self.venice_model_combo.addItems(models or VENICE_MODELS)
+        self._set_venice_model_selection(current_sel)
+        self.venice_model_combo.blockSignals(False)
+
+        self.refresh_venice_btn.setEnabled(True)
+        self.refresh_venice_btn.setText("Refresh Models")
+        self.venice_models_status_lbl.setText(f"{self.venice_model_combo.count()} live Venice AI models loaded")
+        if not silent:
+            QMessageBox.information(
+                self,
+                "Venice AI Models Updated",
+                f"Successfully loaded {self.venice_model_combo.count()} Venice AI models.",
+            )
 
     def save_settings(self):
         settings_dict = {
