@@ -54,6 +54,24 @@ class DashboardTab(QWidget):
             "Publish All Approved Brands to Every Enabled Account",
         ])
 
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems([
+            "Simple",
+            "Aristotle",
+            "Diplomat",
+            "Vision",
+            "Level",
+            "Impression",
+        ])
+        self.theme_combo.setToolTip("Select Google Sites Theme (Default: Simple)")
+
+        self.title_size_combo = QComboBox()
+        self.title_size_combo.addItems([
+            "Large (Default)",
+            "Small (24)",
+        ])
+        self.title_size_combo.setToolTip("Select Header Title Size: Large (Default) or Small (24)")
+
         self.headless_cb = QCheckBox("Background (Headless)")
         self.headless_cb.setChecked(True)
 
@@ -73,6 +91,10 @@ class DashboardTab(QWidget):
         ctrl_layout.addWidget(self.slug_mode_combo)
         ctrl_layout.addWidget(QLabel("Distribution:"))
         ctrl_layout.addWidget(self.dist_mode_combo, 1)
+        ctrl_layout.addWidget(QLabel("Theme:"))
+        ctrl_layout.addWidget(self.theme_combo)
+        ctrl_layout.addWidget(QLabel("Title Size:"))
+        ctrl_layout.addWidget(self.title_size_combo)
         ctrl_layout.addWidget(self.headless_cb)
         ctrl_layout.addWidget(self.publish_btn)
         ctrl_layout.addWidget(self.stop_btn)
@@ -315,7 +337,13 @@ class DashboardTab(QWidget):
         self.publish_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.progress_bar.setValue(0)
-        self.worker = MultiAccountPublishWorker(jobs, headless=self.headless_cb.isChecked(), parent=self)
+        self.worker = MultiAccountPublishWorker(
+            jobs,
+            headless=self.headless_cb.isChecked(),
+            theme_name=self.theme_combo.currentText().strip(),
+            title_size=self.title_size_combo.currentText().strip(),
+            parent=self,
+        )
         self.worker.log_signal.connect(self.log_edit.appendPlainText)
         self.worker.progress_signal.connect(self._on_progress)
         self.worker.record_updated_signal.connect(lambda _rid: self.refresh_dashboard())

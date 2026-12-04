@@ -39,11 +39,15 @@ class MultiAccountPublishWorker(QThread):
         self,
         jobs: List[Dict[str, Any]],
         headless: bool = True,
+        theme_name: str = "Simple",
+        title_size: str = "Large (Default)",
         parent=None,
     ):
         super().__init__(parent)
         self.jobs = jobs
         self.headless = headless
+        self.theme_name = theme_name or "Simple"
+        self.title_size = title_size or "Large (Default)"
         self._running = True
 
     def stop(self):
@@ -96,6 +100,8 @@ class MultiAccountPublishWorker(QThread):
                     url_slug=job["url_slug"],
                     site_title=job["site_name"],
                     site_url=job["site_url"],
+                    theme_name=self.theme_name,
+                    title_size=self.title_size,
                 )
                 if pub_url:
                     update_publishing_record(

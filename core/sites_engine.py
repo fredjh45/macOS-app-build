@@ -433,20 +433,31 @@ class GoogleSitesAutomator:
         self.log(f"[THEME] Applying Google Theme: '{clean_theme}' (Custom Color: {custom_color_hex or 'Default'})...")
         try:
             # 1. Switch to 'Themes' tab in right sidebar
-            themes_tab = self.page.locator("div[role='tab']:has-text('Themes'), [aria-label*='Themes' i]").first
-            if themes_tab.is_visible():
-                themes_tab.click()
+            themes_tab = self.page.locator("[role='tab']:has-text('Themes')").first
+            if themes_tab.count() > 0 and themes_tab.is_visible():
+                themes_tab.click(force=True)
                 self.page.wait_for_timeout(1000)
 
             # 2. Select theme under 'CREATED BY GOOGLE'
-            theme_card = self.page.locator(f"div:has-text('CREATED BY GOOGLE') ~ div div:has-text('{clean_theme}'), div[role='button']:has-text('{clean_theme}')").first
-            if not theme_card.is_visible():
-                theme_card = self.page.locator(f"div:has-text('{clean_theme}'), span:has-text('{clean_theme}')").first
+            theme_card = self.page.locator(
+                f"div[role='tabpanel'] span:text-is('{clean_theme}'), "
+                f"div[role='tabpanel'] div:text-is('{clean_theme}'), "
+                f"div[role='tabpanel'] div[role='button']:has-text('{clean_theme}')"
+            ).first
+            if theme_card.count() == 0:
+                theme_card = self.page.locator(f"span:text-is('{clean_theme}'), div:text-is('{clean_theme}')").first
 
-            if theme_card.is_visible():
-                theme_card.click()
+            if theme_card.count() > 0:
+                try:
+                    theme_card.scroll_into_view_if_needed(timeout=3000)
+                except Exception:
+                    pass
+                self.page.wait_for_timeout(200)
+                theme_card.click(force=True)
                 self.page.wait_for_timeout(1000)
                 self.log(f"[SUCCESS] Selected theme: {clean_theme}")
+            else:
+                self.log(f"[THEME] [WARNING] Theme card not found for: {clean_theme}")
 
             # 3. Apply custom color hex if specified
             if custom_color_hex:
@@ -502,15 +513,15 @@ class GoogleSitesAutomator:
                 self.page.wait_for_timeout(400)
 
             # 4. Switch back to 'Insert' tab so subsequent element additions succeed
-            insert_tab = self.page.locator("div[role='tab']:has-text('Insert'), [aria-label*='Insert' i]").first
-            if insert_tab.is_visible():
-                insert_tab.click()
+            insert_tab = self.page.locator("[role='tab']:has-text('Insert')").first
+            if insert_tab.count() > 0 and insert_tab.is_visible():
+                insert_tab.click(force=True)
                 self.page.wait_for_timeout(800)
 
         except Exception as e:
             self.log(f"[THEME] Notice applying theme: {e}")
             try:
-                insert_tab = self.page.locator("div[role='tab']:has-text('Insert')").first
+                insert_tab = self.page.locator("[role='tab']:has-text('Insert')").first
                 if insert_tab.is_visible():
                     insert_tab.click()
             except Exception:
@@ -774,7 +785,68 @@ class GoogleSitesAutomator:
         except Exception as e:
             self.log(f"[HEADER] Notice setting canvas site name: {e}")
 
-    def set_header_title(self, title_text: str, enforce_length: bool = False):
+    def _apply_header_title_size(self, title_el, size_value: int = 24) -> bool:
+        """Sets the font size (e.g. 24) on the currently focused/selected header title."""
+        target_str = str(size_value)
+        self.log(f"[HEADER] Setting Header Title font size to {target_str}...")
+        try:
+            # Ensure title text is selected so the floating toolbar shows font controls
+            for _ in range(2):
+                try:
+                    title_el.click(force=True)
+                    self.page.wait_for_timeout(200)
+                except Exception:
+                    pass
+                self.page.keyboard.press("Control+A")
+                self.page.wait_for_timeout(350)
+                if self.page.locator("input[aria-label*='Font size' i], div[aria-label*='Font size' i]").first.is_visible():
+                    break
+
+            # Prefer the direct <input aria-label="Font size"> inside the floating toolbar
+            font_input = self.page.locator("input[aria-label*='Font size' i]").first
+            if font_input.count() > 0 and font_input.is_visible():
+                font_input.click(force=True)
+                self.page.wait_for_timeout(150)
+                font_input.fill(target_str)
+                self.page.wait_for_timeout(150)
+                self.page.keyboard.press("Enter")
+                self.page.wait_for_timeout(400)
+                self.log(f"[SUCCESS] Header Title font size set to {target_str}.")
+                return True
+
+            # Fallback: combobox / button control
+            font_size_ctrl = self.page.locator(
+                "div[aria-label*='Font size' i], "
+                "button[aria-label*='Font size' i], "
+                "[data-tooltip*='Font size' i]"
+            ).first
+            if font_size_ctrl.count() == 0 or not font_size_ctrl.is_visible():
+                self.log("[HEADER] [WARNING] Font size toolbar control not visible; keeping default size.")
+                return False
+
+            font_size_ctrl.click(force=True)
+            self.page.wait_for_timeout(300)
+            opt = self.page.locator(
+                f"div[role='menuitem']:text-is('{target_str}'), "
+                f"div[role='option']:text-is('{target_str}')"
+            ).first
+            if opt.count() > 0 and opt.is_visible():
+                opt.click(force=True)
+                self.page.wait_for_timeout(300)
+                self.log(f"[SUCCESS] Header Title font size set to {target_str}.")
+                return True
+
+            self.page.keyboard.press("Control+A")
+            self.page.keyboard.type(target_str, delay=15)
+            self.page.keyboard.press("Enter")
+            self.page.wait_for_timeout(300)
+            self.log(f"[SUCCESS] Header Title font size set to {target_str}.")
+            return True
+        except Exception as e:
+            self.log(f"[HEADER] Notice setting font size {target_str}: {e}")
+            return False
+
+    def set_header_title(self, title_text: str, enforce_length: bool = False, title_size: str = "Large (Default)"):
         """Sets the banner/header H1 title safely in both Headless and Headed modes without truncation."""
         clean_title = re.sub(r'[\r\n]+', ' ', title_text).strip()
         clean_title = re.sub(r'\s{2,}', ' ', clean_title)
@@ -832,6 +904,9 @@ class GoogleSitesAutomator:
                 set_windows_clipboard_text(clean_title)
                 self.page.keyboard.press("Control+V")
                 self.page.wait_for_timeout(300)
+
+            if title_size and ("24" in str(title_size) or "small" in str(title_size).lower()):
+                self._apply_header_title_size(title_el, size_value=24)
 
             self.page.keyboard.press("Escape")
             self.page.wait_for_timeout(400)
@@ -3544,6 +3619,8 @@ class GoogleSitesAutomator:
         url_slug: str,
         site_title: str = "Create New Blank Site",
         site_url: str = "",
+        theme_name: str = "Simple",
+        title_size: str = "Large (Default)",
     ) -> Optional[str]:
         """Publishes an approved brand version either as a new Blank Site or as a New Page in an existing Google Site."""
         paragraphs = [p.strip() for p in final_content.split("\n\n") if p.strip()]
@@ -3556,14 +3633,18 @@ class GoogleSitesAutomator:
                 raise RuntimeError(f"Could not open existing site '{site_title}'. Ensure account is connected.")
             if not self.create_new_page_in_site(final_title, page_slug=url_slug):
                 raise RuntimeError(f"Could not create new page '{final_title}' inside '{site_title}'.")
-            self.set_header_title(final_title, enforce_length=False)
+            if theme_name and theme_name.strip().lower() != "simple":
+                self.apply_site_theme(theme_name)
+            self.set_header_title(final_title, enforce_length=False, title_size=title_size)
             self.add_normal_text_box(paragraphs)
             return self.publish_and_get_url(url_slug)
         else:
             if not self.create_blank_site():
                 raise RuntimeError("Failed to initialize new blank Google Site.")
             self.set_document_name(final_title)
-            self.set_header_title(final_title, enforce_length=False)
+            if theme_name and theme_name.strip().lower() != "simple":
+                self.apply_site_theme(theme_name)
+            self.set_header_title(final_title, enforce_length=False, title_size=title_size)
             self.add_normal_text_box(paragraphs)
             return self.publish_and_get_url(url_slug)
 
