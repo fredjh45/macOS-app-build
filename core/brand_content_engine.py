@@ -31,6 +31,7 @@ COUNTRY_PHONE_CODES = [
     ("Italy (+39)", "+39"),
     ("France (+33)", "+33"),
     ("Brazil (+55)", "+55"),
+    ("Portugal (+351)", "+351"),
     ("Mexico (+52)", "+52"),
     ("UAE (+971)", "+971"),
     ("Singapore (+65)", "+65"),
@@ -38,7 +39,7 @@ COUNTRY_PHONE_CODES = [
 
 TARGET_COUNTRIES = [
     "United States", "United Kingdom", "Canada", "Australia", "India",
-    "Spain", "Germany", "Italy", "France", "Brazil", "Mexico", "UAE", "Singapore"
+    "Spain", "Germany", "Italy", "France", "Brazil", "Portugal", "Mexico", "UAE", "Singapore"
 ]
 
 LANGUAGES = [
@@ -168,7 +169,7 @@ def format_phone_number(
             prefix = ""
             rest = digits
 
-        if len(rest) >= 10:
+        if len(rest) >= 9:
             chunks = [rest[:3], rest[3:6], rest[6:]]
         elif len(rest) >= 6:
             chunks = [rest[:3], rest[3:]]
